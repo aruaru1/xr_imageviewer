@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.text.util.Linkify
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
@@ -91,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private var spatialCapability = false
     private var scene: Scene? = null
     private var editor: PairEditor? = null
+    private var editorDialog: Dialog? = null
     private var pairPreviewDialog: Dialog? = null
     private var resumePlayback = false
     private val capabilitiesChanged = Consumer<Set<SpatialCapability>> { capabilities ->
@@ -612,6 +614,7 @@ class MainActivity : ComponentActivity() {
             },
             inspect = { bitmap ->
                 dialog.hide()
+                chrome.root.visibility = View.VISIBLE
                 gallery.clearCurrent()
                 loading?.cancel()
                 replaceMedia()
@@ -620,15 +623,21 @@ class MainActivity : ComponentActivity() {
                 report(if (scene == null) "이 기기에서는 한쪽 눈의 이미지가 표시됩니다." else "")
                 if (!wantsSpatial && scene != null) handleViewerAction(ViewerAction.SPACE) else showOutput()
             },
+            dismiss = dialog::dismiss,
         )
         editor = panel
+        editorDialog = dialog
         dialog.setContentView(ScrollView(this).apply { addView(panel) })
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         dialog.setOnDismissListener {
             panel.close()
+            chrome.root.visibility = View.VISIBLE
             if (pairPreviewDialog === dialog) pairPreviewDialog = null
+            editorDialog = null
             editor = null
         }
         dialog.show()
+        chrome.root.visibility = View.INVISIBLE
         dialog.window?.setLayout(-1, -2)
     }
 
@@ -639,7 +648,13 @@ class MainActivity : ComponentActivity() {
         report("")
         if (wantsSpatial) exitSpace() else showOutput()
         dialog.show()
+        chrome.root.visibility = View.INVISIBLE
         dialog.window?.setLayout(-1, -2)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        editor?.applyTheme()
     }
 
     override fun onStart() {
@@ -659,7 +674,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         scene?.removeSpatialCapabilitiesChangedListener(capabilitiesChanged)
-        pairPreviewDialog?.dismiss()
+        editorDialog?.dismiss()
         editor?.close()
         gallery.close()
         replaceMedia()

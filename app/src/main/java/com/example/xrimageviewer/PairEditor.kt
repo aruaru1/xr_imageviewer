@@ -1,11 +1,22 @@
 package com.example.xrimageviewer
 
+import android.app.AlertDialog
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
+import android.os.Build
+import android.view.ContextThemeWrapper
+import android.view.Gravity
 import android.view.View
-import android.widget.ImageView
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import androidx.lifecycle.lifecycleScope
@@ -26,7 +37,23 @@ internal class PairEditor(
     save: () -> Unit,
     reopen: (Uri) -> Unit,
     inspect: (Bitmap) -> Unit,
+    dismiss: () -> Unit,
 ) : LinearLayout(activity) {
+    private enum class Theme(val title: String) { SYSTEM("시스템 설정"), LIGHT("라이트"), DARK("다크") }
+
+    private data class Colors(
+        val panel: Int, val dock: Int, val ink: Int, val muted: Int, val button: Int, val line: Int,
+        val matte: Int, val primary: Int, val onPrimary: Int, val focus: Int,
+    )
+
+    private val light = Colors(0xffeceef0.toInt(), 0xffe1e5e9.toInt(), 0xff14181f.toInt(),
+        0xff505966.toInt(), 0xffe9ebef.toInt(), 0xffbdc3cd.toInt(), 0xffa2abb3.toInt(),
+        0xff202632.toInt(), Color.WHITE, 0xff2c5776.toInt())
+    private val dark = Colors(0xff222830.toInt(), 0xff252d36.toInt(), 0xffedf1f4.toInt(),
+        0xffb6c0cd.toInt(), 0xff2c343e.toInt(), 0xff46525f.toInt(), 0xff49545e.toInt(),
+        0xffa9cbe0.toInt(), 0xff152632.toInt(), 0xffa9cbe0.toInt())
+    private val preferences = activity.getPreferences(0)
+    private var theme = Theme.entries.firstOrNull { it.name == preferences.getString("pair_theme", null) } ?: Theme.SYSTEM
     private val slots = arrayOfNulls<Bitmap>(2)
     private var selected = 0
     private var swapped = false
@@ -35,13 +62,21 @@ internal class PairEditor(
     private var render: Job? = null
     private var alignment: Job? = null
     private var previewBitmap: Bitmap? = null
-    private val status = activity.label("왼쪽과 오른쪽 원본 사진을 선택하세요.", 14)
-    private val geometry = activity.label("", 14).apply { visibility = View.GONE }
-    private val preview = ImageView(activity).apply {
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        setBackgroundColor(Color.rgb(23, 32, 51))
+    private val title = activity.label("SBS 사진 만들기", 26).apply {
+        setTypeface(null, Typeface.BOLD)
+        isAccessibilityHeading = true
+    }
+    private val status = activity.label("왼쪽과 오른쪽 원본 사진을 선택하세요.", 14).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val geometry = activity.label("", 14).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        visibility = View.GONE
+    }
+    private val preview = PairPhotos(activity).apply {
         contentDescription = "왼쪽·오른쪽 합성 미리보기"
     }
+    private val eyeLabels = listOf("왼쪽 눈", "오른쪽 눈").map { activity.label(it, 14) }
     private val xValue = activity.label("가로 기준 · 0 px", 14)
     private val yValue = activity.label("세로 이동 · 0 px", 14)
     private val rollValue = activity.label("회전 · 0°", 14)
@@ -49,7 +84,7 @@ internal class PairEditor(
     private val x = slider("가로 기준")
     private val y = slider("세로 이동")
     private val roll = slider("회전").apply { min = -50; max = 50 }
-    private val scale = slider("배율").apply { min = 970; max = 1030; progress = 1000 }
+    private val scale = slider("배율").apply { max = 1030; min = 970; progress = 1000 }
     private val leftButton = activity.action("왼쪽 사진 열기") { selected = 0; choose() }
     private val rightButton = activity.action("오른쪽 사진 열기") { selected = 1; choose() }
     private val swapButton = activity.action("좌우 바꾸기") { swapped = !swapped; renderChanged() }
@@ -63,6 +98,13 @@ internal class PairEditor(
     private val saveButton = activity.action("JPEG 저장", onClick = save)
     private val inspectButton = activity.action("입체 미리보기", true) { previewBitmap?.let(inspect) }
     private val reopenButton = activity.action("저장본 열기") { exported?.let(reopen) }
+    private val backButton = activity.action("‹", onClick = dismiss).apply { contentDescription = "편집 닫기" }
+    private val themeButton = activity.action("테마") { chooseTheme() }
+    private val card = activity.column()
+    private val dock = activity.column()
+    private val upperActions = activity.row()
+    private val lowerActions = activity.row()
+    private var dockColumns = 0
     private val fineControls = activity.column().apply {
         addView(xValue)
         addView(this@PairEditor.x)
@@ -72,6 +114,7 @@ internal class PairEditor(
         addView(roll)
         addView(scaleValue)
         addView(scale)
+        addView(buttonRow(autoButton, resetButton))
         visibility = View.GONE
     }
     private val fineButton = activity.action("세부 조정") {
@@ -83,17 +126,131 @@ internal class PairEditor(
     init {
         orientation = VERTICAL
         setPadding(activity.dp(16), activity.dp(12), activity.dp(16), activity.dp(12))
-        setBackgroundColor(Color.rgb(246, 248, 251))
-        addView(activity.label("SBS 사진 만들기", 24))
-        addView(activity.row().apply { addView(leftButton); addView(rightButton) })
-        addView(status)
-        addView(geometry)
-        addView(preview, LayoutParams(-1, activity.dp(112)))
-        addView(activity.row().apply { addView(inspectButton); addView(saveButton) })
-        addView(activity.row().apply { addView(autoButton); addView(resetButton); addView(reopenButton) })
-        addView(activity.row().apply { addView(fineButton); addView(swapButton) })
-        addView(fineControls)
+        card.setPadding(activity.dp(16), activity.dp(12), activity.dp(16), activity.dp(16))
+        card.addView(activity.row().apply {
+            addView(backButton, LayoutParams(-2, -2))
+            addView(title, LayoutParams(0, -2, 1f).apply { marginStart = activity.dp(12) })
+            addView(themeButton, LayoutParams(-2, -2))
+        })
+        card.addView(status)
+        card.addView(geometry)
+        card.addView(FrameLayout(activity).apply {
+            addView(preview, FrameLayout.LayoutParams(-1, -2))
+            addView(activity.row().apply {
+                eyeLabels.forEach { label ->
+                    val slot = FrameLayout(activity)
+                    slot.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.TOP))
+                    addView(slot, LayoutParams(0, -2, 1f))
+                }
+                setPadding(activity.dp(15), activity.dp(12), 0, 0)
+            }, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        }, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+        card.addView(buttonRow(leftButton, rightButton), LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+        addView(card, LayoutParams(-1, -2))
+        dock.setPadding(activity.dp(8), activity.dp(8), activity.dp(8), activity.dp(8))
+        dock.addView(upperActions, LayoutParams(-1, -2))
+        dock.addView(lowerActions, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+        dock.addView(reopenButton, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+        fineControls.setPadding(activity.dp(8), activity.dp(8), activity.dp(8), 0)
+        dock.addView(fineControls, LayoutParams(-1, -2))
+        addView(dock, LayoutParams(-1, -2).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = activity.dp(12)
+        })
+        applyTheme()
         updateControls()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val available = View.MeasureSpec.getSize(widthMeasureSpec)
+        val width = available - paddingLeft - paddingRight
+        dock.layoutParams.width = minOf(width.coerceAtLeast(0), activity.dp(600))
+        val columns = if (available < activity.dp(480)) 2 else 4
+        if (columns != dockColumns) {
+            val buttons = listOf(fineButton, swapButton, saveButton, inspectButton)
+            upperActions.removeAllViews()
+            lowerActions.removeAllViews()
+            putButtons(upperActions, buttons.take(columns))
+            putButtons(lowerActions, buttons.drop(columns))
+            lowerActions.visibility = if (columns == 2) View.VISIBLE else View.GONE
+            dockColumns = columns
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    private fun buttonRow(vararg buttons: Button) = activity.row().apply {
+        putButtons(this, buttons.toList())
+    }
+
+    private fun putButtons(row: LinearLayout, buttons: List<Button>) {
+        buttons.forEachIndexed { index, button ->
+            row.addView(button, LayoutParams(0, -2, 1f).apply {
+                if (index != buttons.lastIndex) marginEnd = activity.dp(8)
+            })
+        }
+    }
+
+    private fun isDark() = theme == Theme.DARK || theme == Theme.SYSTEM &&
+        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    private fun chooseTheme() {
+        val dialogTheme = if (isDark()) android.R.style.Theme_Material_Dialog_Alert
+            else android.R.style.Theme_Material_Light_Dialog_Alert
+        AlertDialog.Builder(ContextThemeWrapper(activity, dialogTheme))
+            .setTitle("편집 화면 테마")
+            .setSingleChoiceItems(Theme.entries.map { it.title }.toTypedArray(), theme.ordinal) { dialog, index ->
+                theme = Theme.entries[index]
+                preferences.edit().putString("pair_theme", theme.name).apply()
+                applyTheme()
+                dialog.dismiss()
+            }.setNegativeButton("닫기", null).show()
+    }
+
+    fun applyTheme() {
+        val colors = if (isDark()) dark else light
+        card.background = rounded(colors.panel, 0, 32)
+        dock.background = rounded(colors.dock, colors.line, 23)
+        preview.background = rounded(colors.matte, 0, 18)
+        title.setTextColor(colors.ink)
+        for (label in listOf(status, geometry, xValue, yValue, rollValue, scaleValue)) label.setTextColor(colors.muted)
+        for (label in eyeLabels) {
+            label.setTextColor(colors.ink)
+            label.background = rounded(colors.panel, 0, 8)
+            label.setPadding(activity.dp(8), 0, activity.dp(8), 0)
+        }
+        for (slider in listOf(x, y, roll, scale)) {
+            slider.progressTintList = ColorStateList.valueOf(colors.focus)
+            slider.thumbTintList = ColorStateList.valueOf(colors.focus)
+        }
+        for (button in listOf(backButton, themeButton, leftButton, rightButton, swapButton, autoButton,
+            resetButton, fineButton, saveButton, inspectButton, reopenButton)) {
+            val primary = button === inspectButton
+            val fill = if (primary) colors.primary else colors.button
+            val stroke = if (primary) colors.primary else colors.line
+            val focus = if (primary) colors.onPrimary else colors.focus
+            val states = StateListDrawable().apply {
+                addState(intArrayOf(-android.R.attr.state_enabled), rounded(colors.dock, colors.line, 14))
+                addState(intArrayOf(android.R.attr.state_focused), rounded(fill, focus, 14, 3))
+                addState(intArrayOf(android.R.attr.state_hovered), rounded(fill, focus, 14, 2))
+                addState(intArrayOf(), rounded(fill, stroke, 14))
+            }
+            button.background = RippleDrawable(ColorStateList.valueOf(if (isDark()) 0x25ffffff else 0x28000000), states, null)
+            button.setTextColor(ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(colors.muted, if (primary) colors.onPrimary else colors.ink),
+            ))
+            button.minHeight = activity.dp(56)
+            button.minimumHeight = button.minHeight
+            button.minWidth = activity.dp(56)
+            button.minimumWidth = button.minWidth
+            button.setPadding(activity.dp(8), 0, activity.dp(8), 0)
+        }
+    }
+
+    private fun rounded(fill: Int, stroke: Int, radius: Int, strokeWidth: Int = 1) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = activity.dp(radius).toFloat()
+        if (stroke != 0) setStroke(activity.dp(strokeWidth), stroke)
     }
 
     private fun fineButtonText(opening: Boolean) {
@@ -109,7 +266,7 @@ internal class PairEditor(
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     cancelAlignment()
-                    status.text = "수동 조정"
+                    if (status.text.toString() != "수동 조정") status.text = "수동 조정"
                     renderChanged()
                 }
             }
@@ -153,12 +310,14 @@ internal class PairEditor(
                     x.max = left.width - 1
                     y.min = 1 - right.height
                     y.max = left.height - 1
+                    x.keyProgressIncrement = 1
+                    y.keyProgressIncrement = 1
                     setAdjustment(StereoAdjustment())
                     swapped = false
                     renderChanged()
                     startAlignment()
                 } else {
-                    preview.setImageBitmap(slots[eye])
+                    preview.show(left, right)
                     status.text = "반대쪽 원본 사진을 선택하세요."
                 }
             } catch (_: IOException) {
@@ -228,6 +387,12 @@ internal class PairEditor(
         yValue.text = "세로 이동 · ${adjustment.dy} px"
         rollValue.text = "회전 · ${roll.progress / 10f}°"
         scaleValue.text = "배율 · ${scale.progress / 10f}%"
+        if (Build.VERSION.SDK_INT >= 30) {
+            x.stateDescription = "${adjustment.dx} px"
+            y.stateDescription = "${adjustment.dy} px"
+            roll.stateDescription = "${roll.progress / 10f}°"
+            scale.stateDescription = "${scale.progress / 10f}%"
+        }
         swapButton.text = if (swapped) "좌우 복원" else "좌우 바꾸기"
         render?.cancel()
         render = activity.lifecycleScope.launch {
@@ -237,11 +402,11 @@ internal class PairEditor(
                     StereoImages.combineAligned(left, right, adjustment, reverse, maxEdge = 1600)
                 }
                 previewBitmap = result
-                preview.setImageBitmap(result)
+                preview.show(left, right, result)
                 geometry.visibility = View.GONE
             } catch (_: IOException) {
                 previewBitmap = null
-                preview.setImageDrawable(null)
+                preview.show(left, right)
                 geometry.text = "사진이 겹치도록 가로·세로 위치를 조정하세요."
                 geometry.visibility = View.VISIBLE
             }

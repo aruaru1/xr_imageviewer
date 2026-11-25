@@ -166,8 +166,10 @@ internal class PairEditor(
         val width = available - paddingLeft - paddingRight
         dock.layoutParams.width = minOf(width.coerceAtLeast(0), activity.dp(600))
         val columns = if (available < activity.dp(480)) 2 else 4
+        var focusedAction: View? = null
         if (columns != dockColumns) {
             val buttons = listOf(fineButton, swapButton, saveButton, inspectButton)
+            focusedAction = upperActions.findFocus() ?: lowerActions.findFocus()
             upperActions.removeAllViews()
             lowerActions.removeAllViews()
             putButtons(upperActions, buttons.take(columns))
@@ -176,6 +178,7 @@ internal class PairEditor(
             dockColumns = columns
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        focusedAction?.requestFocus()
     }
 
     private fun buttonRow(vararg buttons: Button) = activity.row().apply {
@@ -406,7 +409,7 @@ internal class PairEditor(
                 geometry.visibility = View.GONE
             } catch (_: IOException) {
                 previewBitmap = null
-                preview.show(left, right)
+                if (reverse) preview.show(right, left) else preview.show(left, right)
                 geometry.text = "사진이 겹치도록 가로·세로 위치를 조정하세요."
                 geometry.visibility = View.VISIBLE
             }

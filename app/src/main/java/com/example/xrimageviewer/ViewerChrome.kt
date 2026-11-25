@@ -20,7 +20,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 internal enum class ViewerAction {
-    OPEN, GALLERY, MAKE_STEREO, SPACE, SETTINGS, PREVIOUS, NEXT, PLAY,
+    OPEN, GALLERY, MAKE_STEREO, SPACE, SETTINGS, PREVIOUS, NEXT, PLAY, RETURN_TO_EDITOR,
 }
 
 internal class ViewerChrome(
@@ -78,7 +78,10 @@ internal class ViewerChrome(
     private val next = button("다음") { onAction(ViewerAction.NEXT) }
     private val play = button("재생") { onAction(ViewerAction.PLAY) }
     private val transport = actionRow(previous, play, next)
-    private val reopen = button("미디어 열기") { onAction(ViewerAction.OPEN) }
+    private var pairPreview = false
+    private val reopen = button("미디어 열기") {
+        onAction(if (pairPreview) ViewerAction.RETURN_TO_EDITOR else ViewerAction.OPEN)
+    }
     private val viewTools = actionRow(reopen, settings, space)
     private var seeking = false
     private val seek = SeekBar(context).apply {
@@ -127,6 +130,7 @@ internal class ViewerChrome(
         spaceRequested: Boolean,
         inSpace: Boolean,
         formatLabel: String = "",
+        editingPair: Boolean = false,
     ) {
         val hasMedia = mediaTitle != null
         val title = if (hasMedia) mediaTitle.orEmpty().ifBlank { "미디어 뷰어" } else "XR 미디어 뷰어"
@@ -145,7 +149,12 @@ internal class ViewerChrome(
         }
         play.visibility = if (video) View.VISIBLE else View.GONE
         seek.visibility = play.visibility
-        reopen.visibility = if (inSpace) View.GONE else View.VISIBLE
+        pairPreview = editingPair
+        previous.visibility = if (editingPair) View.GONE else View.VISIBLE
+        next.visibility = previous.visibility
+        settings.visibility = previous.visibility
+        reopen.text = if (editingPair) "편집으로 돌아가기" else "미디어 열기"
+        reopen.visibility = if (inSpace && !editingPair) View.GONE else View.VISIBLE
         val nextPage = when {
             inSpace -> Page.SPACE
             hasMedia -> Page.PANEL

@@ -15,11 +15,7 @@ import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.ExperimentalSurfaceEntityPixelDimensionsApi
 import androidx.xr.scenecore.SurfaceEntity
 
-/**
- * Renders into a host-owned Full Space and its supplied parent. The host owns the player and
- * must detach its flat video output before showVideo, then restore the flat output after close.
- * Call on the UI thread before disposing the parent or releasing the player.
- */
+/** The host owns the session, output player and parent entity. Invoke on the UI thread. */
 @MainThread
 @OptIn(ExperimentalSurfaceEntityPixelDimensionsApi::class)
 @SuppressLint("RestrictedApi")
@@ -32,25 +28,33 @@ class StereoPresenter(
     private var player: Player? = null
     private var videoListener: Player.Listener? = null
 
-    fun showImage(bitmap: Bitmap, layout: StereoLayout, swap: Boolean = false) {
-        require(layout == StereoLayout.MONO || bitmap.width >= 2)
-        val target = create(layout, bitmap.width.toFloat() / bitmap.height)
+    fun showImage(bitmap: Bitmap, layout: StereoLayout, swap: Boolean = false) =
+        showImage(bitmap, MediaPresentation(layout), swap)
+
+    fun showImage(
+        bitmap: Bitmap,
+        presentation: MediaPresentation,
+        swap: Boolean = false,
+        scale: Float = 1f,
+    ) {
+        val layout = presentation.layout
+        require(!layout.horizontal || bitmap.width >= 2)
+        require(!layout.vertical || bitmap.height >= 2)
+        val target = create(presentation, bitmap.width.toFloat() / bitmap.height, scale)
         try {
             target.setSurfacePixelDimensions(IntSize2d(bitmap.width, bitmap.height))
             val surface = target.getSurface()
             val canvas = surface.lockCanvas(null)
             try {
-                val destination = Rect(0, 0, canvas.width, canvas.height)
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                if (layout == StereoLayout.MONO || !swap) {
-                    canvas.drawBitmap(bitmap, null, destination, paint)
+                val destination = Rect(0, 0, canvas.width, canvas.height)
+                if (swap && layout != StereoLayout.MONO) {
+                    canvas.drawBitmap(bitmap, eyeRect(bitmap.width, bitmap.height, layout, second = true),
+                        eyeRect(canvas.width, canvas.height, layout, second = false), paint)
+                    canvas.drawBitmap(bitmap, eyeRect(bitmap.width, bitmap.height, layout, second = false),
+                        eyeRect(canvas.width, canvas.height, layout, second = true), paint)
                 } else {
-                    val eye = bitmap.width / 2
-                    val center = canvas.width / 2
-                    canvas.drawBitmap(bitmap, Rect(bitmap.width - eye, 0, bitmap.width, bitmap.height),
-                        Rect(0, 0, center, canvas.height), paint)
-                    canvas.drawBitmap(bitmap, Rect(0, 0, eye, bitmap.height),
-                        Rect(center, 0, canvas.width, canvas.height), paint)
+                    canvas.drawBitmap(bitmap, null, destination, paint)
                 }
             } finally {
                 surface.unlockCanvasAndPost(canvas)
@@ -61,14 +65,17 @@ class StereoPresenter(
         }
     }
 
-    fun showVideo(video: Player, layout: StereoLayout) {
-        val target = create(layout, 16f / 9)
+    /** The host must detach its flat video output before this call. Playback state is preserved. */
+    fun showVideo(video: Player, layout: StereoLayout) = showVideo(video, MediaPresentation(layout))
+
+    fun showVideo(video: Player, presentation: MediaPresentation, scale: Float = 1f) {
+        val target = create(presentation, 16f / 9, scale)
         player = video
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width <= 0 || videoSize.height <= 0) return
+                if (presentation.projection != Projection.FLAT || videoSize.width <= 0 || videoSize.height <= 0) return
                 val encodedAspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
-                target.shape = quad(layout.displayAspect(encodedAspect))
+                target.shape = quad(presentation.displayAspect(encodedAspect), scale)
             }
         }
         videoListener = listener
@@ -82,22 +89,32 @@ class StereoPresenter(
         }
     }
 
-    private fun create(layout: StereoLayout, encodedAspect: Float): SurfaceEntity {
-        // A Surface used with lockCanvas must be separate from a decoder target.
+    fun recenter(newPoseInParent: Pose) {
+        entity?.setPose(newPoseInParent)
+    }
+
+    private fun create(presentation: MediaPresentation, encodedAspect: Float, scale: Float): SurfaceEntity {
+        // The Canvas producer and a video decoder require separate surfaces.
         close()
-        val mode = if (layout == StereoLayout.MONO) SurfaceEntity.StereoMode.MONO
-            else SurfaceEntity.StereoMode.SIDE_BY_SIDE
+        val layout = presentation.layout
+        val mode = when {
+            layout.horizontal -> SurfaceEntity.StereoMode.SIDE_BY_SIDE
+            layout.vertical -> SurfaceEntity.StereoMode.TOP_BOTTOM
+            else -> SurfaceEntity.StereoMode.MONO
+        }
+        val shape = when (presentation.projection) {
+            Projection.FLAT -> quad(presentation.displayAspect(encodedAspect), scale)
+            Projection.VR180 -> SurfaceEntity.Shape.Hemisphere(12f)
+            Projection.VR360 -> SurfaceEntity.Shape.Sphere(12f)
+        }
         return SurfaceEntity.create(
-            session = session,
-            pose = pose,
-            shape = quad(layout.displayAspect(encodedAspect)),
-            stereoMode = mode,
-            parent = parent,
+            session = session, pose = pose, shape = shape, stereoMode = mode, parent = parent,
         ).also { entity = it }
     }
 
-    private fun quad(aspect: Float): SurfaceEntity.Shape.Quad =
-        SurfaceEntity.Shape.Quad(FloatSize2d(minOf(0.90f, 0.50f * aspect), minOf(0.50f, 0.90f / aspect)))
+    private fun quad(aspect: Float, scale: Float): SurfaceEntity.Shape.Quad =
+        SurfaceEntity.Shape.Quad(FloatSize2d(minOf(0.90f, 0.50f * aspect) * scale,
+            minOf(0.50f, 0.90f / aspect) * scale))
 
     override fun close() {
         videoListener?.let { player?.removeListener(it) }

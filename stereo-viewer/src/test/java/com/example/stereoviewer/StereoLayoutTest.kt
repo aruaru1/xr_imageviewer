@@ -20,4 +20,19 @@ class StereoLayoutTest {
         assertEquals(16f / 9, StereoLayout.SBS_HALF.displayAspect(16f / 9), 0.0001f)
         assertEquals(4f / 3, StereoLayout.MONO.displayAspect(4f / 3), 0.0001f)
     }
+    @Test fun fullAndHalfTopBottomUseTheirOwnPerEyeAspectRatio() {
+        assertEquals(16f / 9, StereoLayout.TB_FULL.displayAspect(8f / 9), 0.0001f)
+        assertEquals(16f / 9, StereoLayout.TB_HALF.displayAspect(16f / 9), 0.0001f)
+        assertEquals(1f, MediaPresentation(StereoLayout.TB_FULL, Projection.VR180).displayAspect(10f))
+        assertEquals(2f, MediaPresentation(StereoLayout.SBS_FULL, Projection.VR360).displayAspect(10f))
+    }
+
+    @Test fun filenamesRequireExplicitTokensAndKeepProjectionIndependent() {
+        assertEquals(MediaPresentation(StereoLayout.TB_FULL, Projection.VR360),
+            MediaPresentation.fromFilename("walk_VR360_TB.mp4"))
+        assertEquals(MediaPresentation(StereoLayout.SBS_HALF, Projection.VR180),
+            MediaPresentation.fromFilename("cave-180-half-SBS.jpg"))
+        assertEquals(MediaPresentation(StereoLayout.SBS_FULL), MediaPresentation.fromFilename("old.JPS"))
+        assertEquals(MediaPresentation(), MediaPresentation.fromFilename("3600x1800-wide.jpg"))
+    }
 }

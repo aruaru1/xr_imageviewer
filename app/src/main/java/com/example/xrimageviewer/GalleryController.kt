@@ -1,0 +1,486 @@
+package com.example.xrimageviewer
+
+import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.media.ThumbnailUtils
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.util.LruCache
+import android.util.Size
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.MimeTypeMap
+import android.widget.BaseAdapter
+import android.widget.ImageView
+import android.widget.ListView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts as Contracts
+import androidx.lifecycle.lifecycleScope
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+internal data class GalleryEntry(
+    val uri: Uri,
+    val name: String,
+    val mimeType: String?,
+    val modified: Long = 0,
+    val grantUri: Uri? = null,
+) {
+    val isVideo: Boolean get() = mimeType?.startsWith("video/") == true
+}
+
+internal class GalleryController(
+    private val activity: ComponentActivity,
+    private val open: (GalleryEntry) -> Unit,
+    private val report: (String) -> Unit,
+) {
+    private val resolver = activity.contentResolver
+    private val settings = activity.getSharedPreferences("gallery", 0)
+    private val importedRoot = File(activity.filesDir, "imported-galleries")
+    private val thumbnails = LruCache<Uri, Bitmap>(40)
+    private val thumbnailSlots = Semaphore(2)
+    private val music = GalleryMusic(activity, report)
+    private val favorites = readEntries("favorites").toMutableList()
+    private val recents = readEntries("recents").toMutableList()
+    private var queue = emptyList<GalleryEntry>()
+    private var position = -1
+    private var timer: Job? = null
+    private var listing: Job? = null
+    private var slideshow = false
+    private var active = false
+    private var readyUri: Uri? = null
+    private var slideSeconds = settings.getInt("interval", 5)
+    private var sort = settings.getInt("sort", 0)
+
+    private val folderPicker = activity.registerForActivityResult(Contracts.OpenDocumentTree()) { tree ->
+        if (tree != null) {
+            if (persist(tree)) settings.edit().putString("folder", tree.toString()).apply()
+            showFolder(tree, listOf(DocumentsContract.getTreeDocumentId(tree)))
+        }
+    }
+    private val photoPicker = activity.registerForActivityResult(Contracts.PickMultipleVisualMedia(30)) { uris ->
+        select(uris, false)
+    }
+    private val filesPicker = activity.registerForActivityResult(Contracts.OpenMultipleDocuments()) { uris ->
+        select(uris, true)
+    }
+    private val zipPicker = activity.registerForActivityResult(Contracts.OpenDocument()) { uri ->
+        if (uri != null) load("ZIP 가져오는 중…") {
+            val folder = importGalleryZip(resolver, uri, importedRoot)
+            val entries = importedEntries(folder)
+            withContext(Dispatchers.Main) { showEntries("가져온 갤러리", entries) }
+        }
+    }
+    private val audioPicker = activity.registerForActivityResult(Contracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            music.select(uri)
+            report("슬라이드쇼 배경 음악을 선택했습니다.")
+            if (slideshow && readyUri != null && active) music.play()
+        }
+    }
+
+    fun show() {
+        val folder = settings.getString("folder", null)?.let(Uri::parse)
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions += "미디어 폴더 선택" to { folderPicker.launch(folder) }
+        if (folder != null) actions += "마지막 폴더 열기" to {
+            showFolder(folder, listOf(DocumentsContract.getTreeDocumentId(folder)))
+        }
+        actions += "사진 앱에서 여러 항목 선택" to {
+            photoPicker.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
+        }
+        actions += "여러 파일 선택" to { filesPicker.launch(arrayOf("image/*", "video/*", "application/octet-stream")) }
+        actions += "즐겨찾기" to { showEntries("즐겨찾기", favorites.filter(::stillAccessible)) }
+        actions += "최근 본 항목" to { showEntries("최근 본 항목", recents.filter(::stillAccessible), keepOrder = true) }
+        actions += "현재 재생 순서" to { showEntries("현재 재생 순서", queue, keepOrder = true) }
+        actions += (if (slideshow) "슬라이드쇼 종료" else "슬라이드쇼 시작") to {
+            if (slideshow) stopSlideshow() else if (queue.isNotEmpty()) playAt(position.coerceAtLeast(0), true)
+            else report("슬라이드쇼에 사용할 항목을 먼저 여세요.")
+        }
+        actions += "슬라이드쇼 간격 · " + slideSeconds + "초" to { chooseInterval() }
+        actions += "배경 음악 선택" to { audioPicker.launch(arrayOf("audio/*")) }
+        if (music.hasSelection) actions += "배경 음악 끄기" to { music.select(null); report("배경 음악을 껐습니다.") }
+        actions += "ZIP 갤러리 가져오기" to { zipPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
+        actions += "가져온 갤러리" to {
+            load("가져온 파일 확인 중…") {
+                val entries = importedEntries(importedRoot)
+                withContext(Dispatchers.Main) { showEntries("가져온 갤러리", entries) }
+            }
+        }
+        AlertDialog.Builder(activity).setTitle("갤러리")
+            .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
+            .setNegativeButton("닫기", null).show()
+    }
+
+    fun adoptSingle(uri: Uri, durable: Boolean = false) {
+        load("파일 확인 중…") {
+            val entry = describe(uri, if (durable && persist(uri)) uri else null)
+            withContext(Dispatchers.Main) { start(listOf(entry), 0, false) }
+        }
+    }
+
+    fun clearCurrent() {
+        listing?.cancel()
+        stopSlideshow(false)
+        queue = emptyList()
+        position = -1
+        readyUri = null
+    }
+
+    fun step(offset: Int) {
+        val next = position + offset
+        if (next !in queue.indices) {
+            report(if (offset < 0) "이전 항목이 없습니다." else "다음 항목이 없습니다.")
+            return
+        }
+        playAt(next, slideshow)
+    }
+
+    fun favorite() {
+        val entry = queue.getOrNull(position)
+        if (entry == null) {
+            report("즐겨찾기에 추가할 항목을 먼저 여세요.")
+            return
+        }
+        if (!stillAccessible(entry)) {
+            report("나중에도 열 수 있도록 폴더나 파일 선택기에서 이 항목을 열어 주세요.")
+            return
+        }
+        val removed = favorites.removeAll { it.uri == entry.uri }
+        if (!removed) favorites.add(0, entry)
+        writeEntries("favorites", favorites)
+        report(if (removed) "즐겨찾기에서 뺐습니다." else "즐겨찾기에 추가했습니다.")
+    }
+
+    fun imageReady(uri: Uri?) {
+        if (uri == null || uri != queue.getOrNull(position)?.uri) return
+        readyUri = uri
+        startTimer()
+    }
+
+    fun videoEnded(uri: Uri?) {
+        if (active && slideshow && uri != null && uri == queue.getOrNull(position)?.uri) advance()
+    }
+
+    fun mediaFailed(uri: Uri?) {
+        if (slideshow && uri != null && uri == queue.getOrNull(position)?.uri) stopSlideshow(false)
+    }
+
+    fun isSlideshowActive(): Boolean = slideshow
+
+    fun suspend() {
+        active = false
+        timer?.cancel()
+        timer = null
+        music.pause()
+    }
+
+    fun resume() {
+        active = true
+        startTimer()
+    }
+
+    fun close() {
+        suspend()
+        listing?.cancel()
+        music.close()
+    }
+
+    private fun chooseInterval() {
+        val durations = listOf(3, 5, 10, 20, 30)
+        AlertDialog.Builder(activity).setTitle("사진 표시 시간")
+            .setSingleChoiceItems(durations.map { "$it 초" }.toTypedArray(), durations.indexOf(slideSeconds)) { dialog, index ->
+                slideSeconds = durations[index]
+                settings.edit().putInt("interval", slideSeconds).apply()
+                startTimer()
+                dialog.dismiss()
+            }.setNegativeButton("닫기", null).show()
+    }
+
+    private fun select(uris: List<Uri>, durable: Boolean) {
+        if (uris.isEmpty()) return
+        load("선택한 항목 읽는 중…") {
+            val entries = uris.distinct().map { describe(it, if (durable && persist(it)) it else null) }
+            withContext(Dispatchers.Main) { showEntries("선택한 미디어", entries, keepOrder = true) }
+        }
+    }
+
+    private fun start(entries: List<GalleryEntry>, index: Int, autoAdvance: Boolean) {
+        queue = entries
+        if (entries.isNotEmpty()) playAt(index, autoAdvance)
+    }
+
+    private fun playAt(index: Int, autoAdvance: Boolean) {
+        position = index
+        slideshow = autoAdvance
+        readyUri = null
+        timer?.cancel()
+        music.pause()
+        val entry = queue[index]
+        if (stillAccessible(entry)) {
+            recents.removeAll { it.uri == entry.uri }
+            recents.add(0, entry)
+            if (recents.size > 40) recents.removeAt(recents.lastIndex)
+            writeEntries("recents", recents)
+        }
+        open(entry)
+    }
+
+    private fun startTimer() {
+        timer?.cancel()
+        if (!slideshow || !active || readyUri == null) return
+        music.play()
+        timer = activity.lifecycleScope.launch {
+            delay(slideSeconds * 1_000L)
+            advance()
+        }
+    }
+
+    private fun advance() {
+        if (position + 1 < queue.size) playAt(position + 1, true) else stopSlideshow()
+    }
+
+    private fun stopSlideshow(announce: Boolean = true) {
+        slideshow = false
+        timer?.cancel()
+        timer = null
+        music.pause()
+        if (announce) report("슬라이드쇼를 마쳤습니다.")
+    }
+
+    private fun showFolder(tree: Uri, route: List<String>) {
+        load("폴더 읽는 중…") {
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            )
+            val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, route.last())
+            val cursor = resolver.query(uri, projection, null, null, null) ?: throw IOException("Folder unavailable")
+            val folders = mutableListOf<Pair<String, String>>()
+            val entries = mutableListOf<GalleryEntry>()
+            cursor.use {
+                while (it.moveToNext()) {
+                    val document = it.getString(0)
+                    val name = it.getString(1) ?: document
+                    val providerMime = it.getString(2)
+                    if (providerMime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (document !in route) folders.add(name to document)
+                    } else {
+                        val mime = mediaMime(name, providerMime) ?: continue
+                        val child = DocumentsContract.buildDocumentUriUsingTree(tree, document)
+                        entries.add(GalleryEntry(child, name, mime, it.getLong(3), tree))
+                    }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                showEntries("폴더 갤러리", entries,
+                    folders.sortedBy { it.first.lowercase() }.map { (name, id) -> name to { showFolder(tree, route + id) } },
+                    if (route.size > 1) ({ showFolder(tree, route.dropLast(1)) }) else null)
+            }
+        }
+    }
+
+    private fun showEntries(
+        title: String,
+        items: List<GalleryEntry>,
+        folders: List<Pair<String, () -> Unit>> = emptyList(),
+        up: (() -> Unit)? = null,
+        keepOrder: Boolean = false,
+    ) {
+        val entries = if (keepOrder) items else when (sort) {
+            1 -> items.sortedByDescending { it.name.lowercase() }
+            2 -> items.sortedWith(compareByDescending<GalleryEntry> { it.modified }.thenBy { it.name.lowercase() })
+            else -> items.sortedBy { it.name.lowercase() }
+        }
+        val dialogBuilder = AlertDialog.Builder(activity).setTitle(title).setPositiveButton("닫기", null)
+        val list = ListView(activity)
+        var sortButton: View? = null
+        val pending = mutableMapOf<ImageView, Job>()
+        list.adapter = object : BaseAdapter() {
+            override fun getCount() = folders.size + entries.size
+            override fun getItem(index: Int) = index
+            override fun getItemId(index: Int) = index.toLong()
+            override fun getView(index: Int, reusable: View?, parent: ViewGroup): View {
+                val row = reusable as? ViewGroup ?: activity.row().apply {
+                    setPadding(activity.dp(14), activity.dp(4), activity.dp(16), activity.dp(4))
+                    addView(ImageView(activity).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        setBackgroundColor(Color.rgb(238, 243, 247))
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, activity.dp(72), activity.dp(52))
+                    addView(activity.label("", 16).apply { setPadding(activity.dp(12), 0, 0, 0) })
+                }
+                val icon = row.getChildAt(0) as ImageView
+                val label = row.getChildAt(1) as TextView
+                pending.remove(icon)?.cancel()
+                val entry = entries.getOrNull(index - folders.size)
+                label.text = entry?.name ?: "폴더  " + folders[index].first
+                icon.setImageResource(if (entry?.isVideo == true) android.R.drawable.ic_media_play
+                    else android.R.drawable.ic_menu_gallery)
+                icon.scaleType = if (entry == null) ImageView.ScaleType.CENTER_INSIDE else ImageView.ScaleType.CENTER_CROP
+                if (entry != null) {
+                    val cached = thumbnails.get(entry.uri)
+                    if (cached != null) icon.setImageBitmap(cached)
+                    else pending[icon] = activity.lifecycleScope.launch {
+                        val bitmap = thumbnailSlots.withPermit {
+                            withContext(Dispatchers.IO) { loadThumbnail(entry) }
+                        }
+                        if (bitmap != null) {
+                            thumbnails.put(entry.uri, bitmap)
+                            icon.setImageBitmap(bitmap)
+                        }
+                        pending.remove(icon)
+                    }
+                }
+                return row
+            }
+        }
+        list.dividerHeight = activity.dp(1)
+        if (entries.isEmpty() && folders.isEmpty()) {
+            dialogBuilder.setMessage("열 수 있는 미디어가 없습니다.")
+        } else {
+            dialogBuilder.setView(activity.column().apply {
+                if (!keepOrder && entries.size > 1) {
+                    sortButton = activity.action("정렬") { }.also { addView(it) }
+                }
+                addView(list, android.widget.LinearLayout.LayoutParams(-1, -2).apply {
+                    height = activity.dp(minOf(5, entries.size + folders.size) * 64)
+                })
+            })
+        }
+        if (entries.isNotEmpty()) dialogBuilder.setNeutralButton("슬라이드쇼") { _, _ -> start(entries, 0, true) }
+        if (up != null) dialogBuilder.setNegativeButton("상위 폴더") { _, _ -> up() }
+        val dialog = dialogBuilder.create()
+        list.setOnItemClickListener { _, _, index, _ ->
+            dialog.dismiss()
+            if (index < folders.size) folders[index].second() else start(entries, index - folders.size, false)
+        }
+        sortButton?.setOnClickListener {
+            val names = arrayOf("이름 오름차순", "이름 내림차순", "최근 수정순")
+            AlertDialog.Builder(activity).setTitle("정렬")
+                .setSingleChoiceItems(names, sort) { orderDialog, order ->
+                    sort = order
+                    settings.edit().putInt("sort", sort).apply()
+                    orderDialog.dismiss()
+                    dialog.dismiss()
+                    showEntries(title, items, folders, up)
+                }.show()
+        }
+        dialog.setOnDismissListener { pending.values.forEach(Job::cancel); pending.clear() }
+        dialog.show()
+    }
+
+    private fun loadThumbnail(entry: GalleryEntry): Bitmap? = try {
+        val size = Size(144, 104)
+        if (entry.uri.scheme == "file") {
+            val file = File(requireNotNull(entry.uri.path))
+            if (entry.isVideo) ThumbnailUtils.createVideoThumbnail(file, size, null)
+            else ThumbnailUtils.createImageThumbnail(file, size, null)
+        } else resolver.loadThumbnail(entry.uri, size, null)
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    } catch (_: UnsupportedOperationException) {
+        null
+    }
+
+    private fun describe(uri: Uri, grant: Uri?): GalleryEntry {
+        val displayName = if (uri.scheme == "file") null else resolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+        val name = displayName ?: uri.lastPathSegment?.substringAfterLast('/') ?: "미디어"
+        return GalleryEntry(uri, name, mediaMime(name, resolver.getType(uri)), grantUri = grant)
+    }
+
+    private fun persist(uri: Uri): Boolean = try {
+        resolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        true
+    } catch (_: SecurityException) {
+        false
+    }
+
+    private fun stillAccessible(entry: GalleryEntry): Boolean {
+        if (entry.uri.scheme == "file") {
+            return entry.uri.path?.let { File(it).isFile } == true
+        }
+        val grant = entry.grantUri ?: return false
+        return resolver.persistedUriPermissions.any { it.uri == grant && it.isReadPermission }
+    }
+
+    private fun readEntries(key: String): List<GalleryEntry> {
+        val raw = settings.getString(key, null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            List(array.length()) { index ->
+                val item = array.getJSONObject(index)
+                GalleryEntry(Uri.parse(item.getString("uri")), item.getString("name"),
+                    item.optString("mime").ifBlank { null }, item.optLong("time"),
+                    item.optString("grant").ifBlank { null }?.let(Uri::parse))
+            }
+        } catch (_: JSONException) {
+            emptyList()
+        }
+    }
+
+    private fun writeEntries(key: String, entries: List<GalleryEntry>) {
+        val array = JSONArray()
+        entries.forEach { entry ->
+            array.put(JSONObject().put("uri", entry.uri.toString()).put("name", entry.name)
+                .put("mime", entry.mimeType.orEmpty()).put("time", entry.modified)
+                .put("grant", entry.grantUri?.toString().orEmpty()))
+        }
+        settings.edit().putString(key, array.toString()).apply()
+    }
+
+    private fun importedEntries(folder: File): List<GalleryEntry> = folder.walkTopDown().filter { it.isFile }.mapNotNull {
+        mediaMime(it.name, null)?.let { mime -> GalleryEntry(Uri.fromFile(it), it.name, mime, it.lastModified()) }
+    }.toList()
+
+    private fun load(message: String, block: suspend () -> Unit) {
+        listing?.cancel()
+        report(message)
+        listing = activity.lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { block() }
+            } catch (failure: GalleryImportException) {
+                report(failure.message.orEmpty())
+            } catch (_: IOException) {
+                report("목록이나 파일을 열 수 없습니다.")
+            } catch (_: SecurityException) {
+                report("접근 권한이 만료되었습니다. 폴더나 파일을 다시 선택하세요.")
+            } catch (_: IllegalArgumentException) {
+                report("이 기기에서 읽을 수 있는 폴더나 파일을 선택하세요.")
+            }
+        }
+    }
+}
+
+internal fun mediaMime(name: String, supplied: String?): String? {
+    val normalized = supplied?.substringBefore(';')?.trim()?.lowercase()
+    if (normalized?.startsWith("image/") == true || normalized?.startsWith("video/") == true) return normalized
+    return when (val extension = name.substringAfterLast('.', "").lowercase()) {
+        "jps", "mpo" -> "image/jpeg"
+        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)?.takeIf {
+            it.startsWith("image/") || it.startsWith("video/")
+        }
+    }
+}

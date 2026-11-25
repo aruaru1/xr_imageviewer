@@ -21,8 +21,8 @@ import okhttp3.HttpUrl
 
 internal class NasBrowser(
     private val activity: MainActivity,
-    private val openImage: (() -> Bitmap) -> Unit,
-    private val openVideo: (Uri, DataSource.Factory, String?) -> Unit,
+    private val openImage: (String, () -> Bitmap) -> Unit,
+    private val openVideo: (String, Uri, DataSource.Factory, String?) -> Unit,
     private val report: (String) -> Unit,
 ) {
     private var connection: WebDav? = null
@@ -97,9 +97,9 @@ internal class NasBrowser(
                         folders.add(entry.url)
                         browse(server)
                     } else if (entry.mimeType?.startsWith("video/") == true) {
-                        openVideo(Uri.parse(entry.url.toString()), server.dataSourceFactory, entry.mimeType)
+                        openVideo(entry.name, Uri.parse(entry.url.toString()), server.dataSourceFactory, entry.mimeType)
                     } else {
-                        openImage {
+                        openImage(entry.name) {
                             val file = File.createTempFile("nas-image-", ".tmp", activity.cacheDir)
                             try {
                                 server.openImage(entry.url).use { response ->

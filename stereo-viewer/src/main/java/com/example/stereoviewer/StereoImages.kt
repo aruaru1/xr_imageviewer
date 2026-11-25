@@ -55,3 +55,18 @@ object StereoImages {
         return result
     }
 }
+
+/** Coordinates of a single packed eye in the encoded frame. */
+fun eyeRect(width: Int, height: Int, layout: StereoLayout, second: Boolean): Rect = when {
+    layout.horizontal -> {
+        val eye = width / 2
+        val left = if (second) width - eye else 0
+        Rect(left, 0, left + eye, height)
+    }
+    layout.vertical -> {
+        val eye = height / 2
+        val top = if (second) height - eye else 0
+        Rect(0, top, width, top + eye)
+    }
+    else -> Rect(0, 0, width, height)
+}

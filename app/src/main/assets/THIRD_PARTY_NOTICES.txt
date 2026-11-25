@@ -1,0 +1,29 @@
+XR Image Viewer · 라이선스
+
+이 앱에는 Google이 제공하는 ARCore 기능이 포함되어 있습니다.
+ARCore 기능 사용에는 Google 서비스 약관과 개인정보처리방침이 적용됩니다.
+
+Google 서비스 약관
+https://policies.google.com/terms
+Google 개인정보처리방침
+https://policies.google.com/privacy
+ARCore 추가 서비스 약관
+https://developers.google.com/ar/develop/terms
+ARCore SDK 바이너리 라이선스
+https://github.com/google-ar/arcore-android-sdk/blob/main/LICENSE
+
+Apache License 2.0
+AndroidX 및 Jetpack XR · The Android Open Source Project
+Media3 · The Android Open Source Project
+Impress 및 Guava · Google
+OkHttp 및 Okio · Square
+Kotlin 및 kotlinx.coroutines · JetBrains
+JSpecify 및 기타 Apache-2.0 전이 의존성
+https://www.apache.org/licenses/LICENSE-2.0
+
+Mozilla Public License 2.0
+OkHttp에 포함된 Public Suffix List 데이터
+https://publicsuffix.org/list/
+https://www.mozilla.org/MPL/2.0/
+
+라이선스 전문은 APK의 licenses/ 디렉터리에 포함되어 있습니다.

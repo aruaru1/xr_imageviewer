@@ -7,28 +7,23 @@ import android.app.Dialog
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
-import android.graphics.Matrix
-import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
-import android.view.Gravity
-import android.view.TextureView
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.Spinner
-import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts as Contracts
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Tracks
@@ -50,7 +45,6 @@ import androidx.xr.scenecore.Scene
 import androidx.xr.scenecore.SpatialCapability
 import com.example.stereoviewer.MediaPresentation
 import com.example.stereoviewer.Projection
-import com.example.stereoviewer.eyeRect
 import com.example.stereoviewer.StereoImages
 import com.example.stereoviewer.StereoLayout
 import com.example.stereoviewer.StereoPresenter
@@ -65,23 +59,19 @@ import kotlinx.coroutines.withContext
 @androidx.annotation.OptIn(UnstableApi::class)
 @SuppressLint("RestrictedApi")
 class MainActivity : ComponentActivity() {
-    private lateinit var stage: FrameLayout
-    private lateinit var status: TextView
-    private lateinit var theater: Button
+    private lateinit var chrome: ViewerChrome
+    private lateinit var output: ViewerOutput
+    private lateinit var settingsControls: LinearLayout
     private lateinit var swap: Button
-    private lateinit var seek: SeekBar
-    private lateinit var play: Button
     private lateinit var mode: Spinner
     private lateinit var projection: Spinner
     private lateinit var videoOptions: Button
     private lateinit var size: Button
     private lateinit var recenter: Button
-    private lateinit var captions: TextView
     private lateinit var gallery: GalleryController
 
-    private var image: Bitmap? = null
-    private var player: ExoPlayer? = null
-    private var texture: TextureView? = null
+    private var media: ViewerMedia? = null
+    private val player get() = (media as? ViewerMedia.Video)?.player
     private var loading: Job? = null
     private var layout = StereoLayout.MONO
     private var projectionMode = Projection.FLAT
@@ -96,13 +86,21 @@ class MainActivity : ComponentActivity() {
     private val videoPreferences by lazy { getSharedPreferences("video", MODE_PRIVATE) }
     private var reversed = false
     private var wantsSpatial = false
+    private var spaceRequest: Job? = null
+    private var spatialCapability = false
     private var scene: Scene? = null
-    private var presenter: StereoPresenter? = null
-    private var panorama: StereoPresenter? = null
-    private var spatial = false
     private var editor: PairEditor? = null
     private var resumePlayback = false
-    private val capabilitiesChanged = Consumer<Set<SpatialCapability>> { showOutput() }
+    private val capabilitiesChanged = Consumer<Set<SpatialCapability>> { capabilities ->
+        val available = SpatialCapability.SPATIAL_3D_CONTENT in capabilities
+        if (available) spaceRequest?.cancel()
+        if (wantsSpatial && spatialCapability && !available) {
+            wantsSpatial = false
+            report("패널 보기로 돌아왔습니다.")
+        }
+        spatialCapability = available
+        showOutput()
+    }
     private val nas by lazy {
         NasBrowser(this,
             { name, read -> gallery.clearCurrent(); openImage(name, null, read = read) },
@@ -142,33 +140,32 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         gallery = GalleryController(this, ::openLocal, ::report)
-        val content = column().apply {
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            setBackgroundColor(Color.rgb(246, 248, 251))
+        chrome = ViewerChrome(this, ::handleViewerAction) { progress ->
+            player?.let { video ->
+                if (video.duration > 0) video.seekTo(video.duration * progress / 1000)
+            }
         }
-        setContentView(ScrollView(this).apply { isFillViewport = true; addView(content) })
-        content.addView(label("XR 미디어 뷰어", 26).apply { setTypeface(null, Typeface.BOLD) })
-        content.addView(row().apply {
-            addView(action("사진 앱에서 열기") {
-                photos.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
-            })
-            addView(action("파일 열기") { files.launch(arrayOf("image/*", "video/*", "application/octet-stream")) })
-            addView(action("갤러리", true) { gallery.show() })
-        })
-        content.addView(row().apply {
-            addView(action("SBS 사진 만들기") { openEditor() })
-            addView(action("WebDAV") { nas.open() })
-            addView(action("SMB·DLNA") { network.open() })
-        })
-        stage = FrameLayout(this).apply { setBackgroundColor(Color.rgb(23, 32, 51)) }
-        val previewHeight = (resources.configuration.screenHeightDp - 456).coerceIn(168, 270)
-        content.addView(stage, LinearLayout.LayoutParams(-1, dp(previewHeight)).apply { topMargin = dp(8) })
-        status = label("사진 또는 영상을 열어 보세요.", 14)
-        content.addView(status)
-        content.addView(row().apply {
-            addView(action("이전") { gallery.step(-1) })
-            addView(action("다음") { gallery.step(1) })
-            addView(action("즐겨찾기") { gallery.favorite() })
+        output = ViewerOutput(chrome.stage, ::createSpatialPresenter)
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        setContentView(chrome.root)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    wantsSpatial -> exitSpace()
+                    media != null -> {
+                        loading?.cancel()
+                        gallery.clearCurrent()
+                        replaceMedia()
+                        report("")
+                        showOutput()
+                    }
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
+                }
+            }
         })
         mode = choice("눈 배치", listOf("자동 배치", "2D", "SBS Full", "SBS Half", "상하 Full", "상하 Half")) { index ->
             val next = if (index == 0) automaticLayout else StereoLayout.entries[index - 1]
@@ -178,65 +175,30 @@ class MainActivity : ComponentActivity() {
             val next = if (index == 0) automaticProjection else Projection.entries[index - 1]
             if (projectionMode != next) { projectionMode = next; showOutput() }
         }
-        content.addView(row().apply { addView(mode); addView(projection) })
-        theater = action("공간 보기") {
-            wantsSpatial = !wantsSpatial
-            if (wantsSpatial) {
-                panoramaPose = null
-                scene?.requestFullSpace()
-            } else scene?.requestHomeSpace()
-            showOutput()
-        }
         swap = action("눈 순서 전환") { reversed = !reversed; showOutput() }
-        size = action("크기") { sizeIndex = (sizeIndex + 1) % sizes.size; showOutput() }
+        size = action("공간 화면 크기") { sizeIndex = (sizeIndex + 1) % sizes.size; showOutput() }
         recenter = action("중심 맞추기") {
             if (projectionMode == Projection.FLAT) { sizeIndex = 1; showOutput() }
             else {
                 val center = viewerPose()
                 panoramaPose = center
-                panorama?.recenter(center)
-            }
-        }
-        content.addView(row().apply { addView(theater); addView(swap); addView(size); addView(recenter) })
-        seek = SeekBar(this).apply {
-            contentDescription = "재생 위치"
-            max = 1000
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
-                override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
-                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                    val video = player ?: return
-                    if (fromUser && video.duration > 0) video.seekTo(video.duration * progress / max)
-                }
-            })
-        }
-        play = action("재생") {
-            player?.let {
-                when {
-                    it.playbackState == Player.STATE_ENDED -> { it.seekToDefaultPosition(); it.play() }
-                    it.playWhenReady -> it.pause()
-                    else -> it.play()
-                }
+                output.recenter(center)
             }
         }
         videoOptions = action("재생 옵션") { showVideoOptions() }
-        content.addView(row().apply {
-            addView(play)
-            addView(seek, LinearLayout.LayoutParams(0, dp(48), 1f))
+        settingsControls = column().apply {
+            setPadding(dp(20), dp(8), dp(20), dp(12))
+            addView(label("눈 배치", 14))
+            addView(mode, LinearLayout.LayoutParams(-1, -2))
+            addView(label("투영", 14))
+            addView(projection, LinearLayout.LayoutParams(-1, -2))
+            addView(swap)
+            addView(size)
+            addView(recenter)
             addView(videoOptions)
-        })
-        captions = label("", 16).apply { visibility = View.GONE }
-        content.addView(captions)
-        content.addView(action("라이선스") {
-            val notices = assets.open("THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() }
-            val text = label(notices, 14).apply {
-                setPadding(dp(16), dp(8), dp(16), dp(16))
-                Linkify.addLinks(this, Linkify.WEB_URLS)
-            }
-            AlertDialog.Builder(this).setTitle("오픈소스 및 라이선스")
-                .setView(ScrollView(this).apply { addView(text) })
-                .setPositiveButton("닫기", null).show()
-        })
+            addView(action("즐겨찾기 전환") { gallery.favorite() })
+            addView(action("라이선스") { showLicenses() })
+        }
         showOutput()
         if (packageManager.hasSystemFeature("android.software.xr.api.spatial") ||
             packageManager.hasSystemFeature("android.software.xr.immersive")) {
@@ -244,7 +206,7 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             while (true) {
-                player?.let { if (it.duration > 0) seek.progress = (it.currentPosition * seek.max / it.duration).toInt() }
+                player?.let { if (it.duration > 0) chrome.progress((it.currentPosition * 1000 / it.duration).toInt()) }
                 delay(250)
             }
         }
@@ -262,7 +224,7 @@ class MainActivity : ComponentActivity() {
             xrSession = session
             scene = session.sessionConnectors.filterIsInstance<Scene>().firstOrNull()
             scene?.let {
-                presenter = StereoPresenter(session, it.mainPanelEntity, Pose(Vector3(0f, 0.66f, 0.03f)))
+                spatialCapability = SpatialCapability.SPATIAL_3D_CONTENT in it.spatialCapabilities
                 it.addSpatialCapabilitiesChangedListener(mainExecutor, capabilitiesChanged)
             }
             showOutput()
@@ -279,7 +241,96 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun report(message: String) { status.text = message }
+    private fun handleViewerAction(action: ViewerAction) {
+        when (action) {
+            ViewerAction.OPEN -> showSources()
+            ViewerAction.GALLERY -> gallery.show()
+            ViewerAction.MAKE_STEREO -> openEditor()
+            ViewerAction.PREVIOUS -> gallery.step(-1)
+            ViewerAction.NEXT -> gallery.step(1)
+            ViewerAction.SETTINGS -> showViewingSettings()
+            ViewerAction.SPACE -> {
+                val currentScene = scene ?: return
+                if (wantsSpatial) exitSpace() else {
+                    wantsSpatial = true
+                    panoramaPose = null
+                    currentScene.requestFullSpace()
+                    if (!spatialCapability) {
+                        spaceRequest?.cancel()
+                        spaceRequest = lifecycleScope.launch {
+                            delay(4_000)
+                            if (wantsSpatial && !spatialCapability) {
+                                exitSpace()
+                                report("공간 보기를 시작하지 못했습니다. 패널에서 볼 수 있습니다.")
+                            }
+                        }
+                    }
+                    showOutput()
+                }
+            }
+            ViewerAction.PLAY -> player?.let {
+                when {
+                    it.playbackState == Player.STATE_ENDED -> { it.seekToDefaultPosition(); it.play() }
+                    it.playWhenReady -> it.pause()
+                    else -> it.play()
+                }
+            }
+        }
+    }
+
+    private fun exitSpace() {
+        spaceRequest?.cancel()
+        spaceRequest = null
+        wantsSpatial = false
+        scene?.requestHomeSpace()
+        showOutput()
+    }
+
+    private fun showSources() {
+        AlertDialog.Builder(this).setTitle("미디어 열기")
+            .setItems(arrayOf("사진 앱 · Google 포토", "파일·디스크", "갤러리·폴더", "WebDAV", "SMB·DLNA", "SBS 사진 만들기", "라이선스")) { _, index ->
+                when (index) {
+                    0 -> photos.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
+                    1 -> files.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
+                    2 -> gallery.show()
+                    3 -> nas.open()
+                    4 -> network.open()
+                    5 -> openEditor()
+                    6 -> showLicenses()
+                }
+            }.setNegativeButton("닫기", null).show()
+    }
+
+    private fun showViewingSettings() {
+        val scroll = ScrollView(this).apply { addView(settingsControls) }
+        AlertDialog.Builder(this).setTitle("보기 설정").setView(scroll)
+            .setPositiveButton("닫기", null)
+            .setOnDismissListener { scroll.removeView(settingsControls) }.show()
+    }
+
+    private fun showLicenses() {
+        val notices = assets.open("THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() }
+        val text = label(notices, 14).apply {
+            setPadding(dp(16), dp(8), dp(16), dp(16))
+            Linkify.addLinks(this, Linkify.WEB_URLS)
+        }
+        AlertDialog.Builder(this).setTitle("오픈소스 및 라이선스")
+            .setView(ScrollView(this).apply { addView(text) })
+            .setPositiveButton("닫기", null).show()
+    }
+
+    private fun createSpatialPresenter(projection: Projection): StereoPresenter {
+        val session = requireNotNull(xrSession)
+        val activeScene = requireNotNull(scene)
+        return if (projection == Projection.FLAT) {
+            StereoPresenter(session, activeScene.mainPanelEntity, Pose(Vector3(0f, 0.48f, 0.03f)))
+        } else {
+            val pose = panoramaPose ?: viewerPose().also { panoramaPose = it }
+            StereoPresenter(session, activeScene.activitySpace, pose)
+        }
+    }
+
+    private fun report(message: String) { chrome.report(message) }
 
     private fun viewerPose(): Pose {
         val activeScene = scene ?: return Pose.Identity
@@ -344,7 +395,7 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             replaceMedia()
-            image = result
+            media = ViewerMedia.Photo(name, result)
             updateHint(infer())
             report("${result.width} × ${result.height} · 사진")
             showOutput()
@@ -362,7 +413,8 @@ class MainActivity : ComponentActivity() {
         val builder = ExoPlayer.Builder(this)
         if (factory != null) builder.setMediaSourceFactory(DefaultMediaSourceFactory(factory))
         val video = builder.build()
-        player = video
+        media = ViewerMedia.Video(name, video)
+        video.setAudioAttributes(AudioAttributes.DEFAULT, true)
         video.volume = if (videoPreferences.getBoolean("muted", false)) 0f else 1f
         video.setPlaybackSpeed(videoPreferences.getFloat("speed", 1f))
         video.repeatMode = if (!gallery.isSlideshowActive() && videoPreferences.getBoolean("repeat", false)) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
@@ -370,27 +422,22 @@ class MainActivity : ComponentActivity() {
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, videoPreferences.getBoolean("captionsOff", false)).build()
         video.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                play.text = if (playWhenReady) "일시정지" else "재생"
+                updateTransport(video)
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) report("영상")
-                play.text = when {
-                    playbackState == Player.STATE_ENDED -> "다시 재생"
-                    video.playWhenReady -> "일시정지"
-                    else -> "재생"
-                }
-                seek.isEnabled = video.isCurrentMediaItemSeekable
+                updateTransport(video)
                 if (playbackState == Player.STATE_ENDED) {
                     saveVideoPosition()
-                    localVideoUri?.let { id -> stage.post { if (player === video) gallery.videoEnded(id) } }
+                    localVideoUri?.let { id -> chrome.root.post { if (player === video) gallery.videoEnded(id) } }
                 }
             }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (!spatial) texture?.parent?.let { (it as View).requestLayout() }
+                output.videoSizeChanged(video)
             }
             override fun onCues(cueGroup: CueGroup) {
-                captions.text = cueGroup.cues.mapNotNull { it.text }.joinToString("\n")
-                captions.visibility = if (captions.text.isEmpty()) View.GONE else View.VISIBLE
+                chrome.captions.text = cueGroup.cues.mapNotNull { it.text }.joinToString("\n")
+                chrome.captions.visibility = if (chrome.captions.text.isEmpty()) View.GONE else View.VISIBLE
             }
             override fun onTracksChanged(tracks: Tracks) {
                 val group = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return
@@ -403,7 +450,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (automaticLayout != stereo) {
                     updateHint(fileHint.copy(layout = stereo))
-                    stage.post { if (player === video) showOutput() }
+                    chrome.root.post { if (player === video) showOutput() }
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -419,110 +466,52 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showOutput() {
-        if (!::seek.isInitialized) return
-        val bitmap = image
+        val current = media
         val video = player
-        val hasXr = presenter != null
-        val available = scene?.spatialCapabilities?.contains(SpatialCapability.SPATIAL_3D_CONTENT) == true
-        val hasMedia = bitmap != null || video != null
-        theater.visibility = if (hasXr && hasMedia) View.VISIBLE else View.GONE
-        theater.text = if (wantsSpatial) "패널 보기" else "공간 보기"
-        swap.visibility = if (bitmap != null && layout != StereoLayout.MONO) View.VISIBLE else View.GONE
-        swap.text = if (reversed) "눈 순서 복원" else "눈 순서 전환"
-        seek.visibility = if (video != null) View.VISIBLE else View.GONE
-        play.visibility = seek.visibility
-        videoOptions.visibility = seek.visibility
-        size.visibility = if (hasMedia && projectionMode == Projection.FLAT) View.VISIBLE else View.GONE
-        size.text = listOf("작게", "기본 크기", "크게")[sizeIndex]
-        recenter.visibility = if (available && wantsSpatial && hasMedia) View.VISIBLE else View.GONE
-        texture?.let { video?.clearVideoTextureView(it) }
-        texture = null
-        presenter?.close()
-        panorama?.close()
-        panorama = null
-        spatial = false
-        stage.removeAllViews()
-        if (hasXr && available && wantsSpatial && hasMedia) {
+        var inSpace = wantsSpatial && spatialCapability && current != null
+        val request = ViewerRenderOptions(presentation, inSpace, reversed, sizes[sizeIndex])
+        if (inSpace) {
             try {
-                val target = if (projectionMode == Projection.FLAT) requireNotNull(presenter) else {
-                    val session = requireNotNull(xrSession)
-                    val center = panoramaPose ?: viewerPose().also { panoramaPose = it }
-                    StereoPresenter(session, requireNotNull(scene).activitySpace, center).also { panorama = it }
-                }
-                val scale = sizes[sizeIndex]
-                if (video != null) target.showVideo(video, presentation, scale)
-                else if (bitmap != null) target.showImage(bitmap, presentation, reversed, scale)
-                spatial = true
-                showStageLabel("공간 화면에 표시 중")
-                return
+                output.show(current, request)
             } catch (_: RuntimeException) {
                 wantsSpatial = false
-                theater.text = "공간 보기"
+                inSpace = false
+                scene?.requestHomeSpace()
                 report("공간 화면 연결에 실패했습니다. 패널에서 볼 수 있습니다.")
+                output.show(current, request.copy(inSpace = false))
             }
+        } else output.show(current, request)
+
+        val formatLabel = when (layout) {
+            StereoLayout.MONO -> "2D"
+            StereoLayout.SBS_FULL -> "SBS Full"
+            StereoLayout.SBS_HALF -> "SBS Half"
+            StereoLayout.TB_FULL -> "상하 Full"
+            StereoLayout.TB_HALF -> "상하 Half"
         }
-        when {
-            video != null -> showFlatVideo(video)
-            bitmap != null -> {
-                val crop = eyeRect(bitmap.width, bitmap.height, layout, reversed)
-                val preview = if (layout == StereoLayout.MONO || crop.isEmpty) bitmap else
-                    Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width(), crop.height())
-                val aspect = presentation.displayAspect(bitmap.width.toFloat() / bitmap.height)
-                stage.addView(ImageView(this).apply {
-                    setImageBitmap(preview)
-                    scaleType = ImageView.ScaleType.MATRIX
-                    addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-                        val viewWidth = (right - left).toFloat()
-                        val viewHeight = (bottom - top).toFloat()
-                        val factor = if (projectionMode == Projection.FLAT) sizes[sizeIndex] / sizes.last() else 1f
-                        val height = minOf(viewHeight, viewWidth / aspect) * factor
-                        val width = height * aspect
-                        imageMatrix = Matrix().apply {
-                            setScale(width / preview.width, height / preview.height)
-                            postTranslate((viewWidth - width) / 2, (viewHeight - height) / 2)
-                        }
-                    }
-                    contentDescription = if (layout == StereoLayout.MONO) "사진" else "한쪽 눈 사진"
-                }, FrameLayout.LayoutParams(-1, -1))
-            }
-            else -> showStageLabel("사진·영상 미리보기")
+        val projectionLabel = when (projectionMode) {
+            Projection.FLAT -> ""
+            Projection.VR180 -> " · VR180"
+            Projection.VR360 -> " · VR360"
         }
+        val detection = if (mode.selectedItemPosition == 0 && projection.selectedItemPosition == 0) "자동 · " else ""
+        chrome.show(current?.title, video != null, scene != null, wantsSpatial, inSpace,
+            detection + formatLabel + projectionLabel)
+        swap.visibility = if (current is ViewerMedia.Photo && layout != StereoLayout.MONO) View.VISIBLE else View.GONE
+        swap.text = if (reversed) "눈 순서 복원" else "눈 순서 전환"
+        size.visibility = if (inSpace && projectionMode == Projection.FLAT) View.VISIBLE else View.GONE
+        size.text = listOf("공간 화면 · 작게", "공간 화면 · 기본", "공간 화면 · 크게")[sizeIndex]
+        recenter.visibility = if (inSpace) View.VISIBLE else View.GONE
+        videoOptions.visibility = if (video != null) View.VISIBLE else View.GONE
+        video?.let(::updateTransport)
     }
 
-    private fun showStageLabel(message: String) {
-        stage.addView(label(message, 16).apply {
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-        }, FrameLayout.LayoutParams(-1, -1))
-    }
-
-    private fun showFlatVideo(video: Player) {
-        val surface = TextureView(this).apply {
-            if (layout != StereoLayout.MONO) setTransform(Matrix().apply {
-                setScale(if (layout.horizontal) 2f else 1f, if (layout.vertical) 2f else 1f)
-            })
-            contentDescription = if (layout == StereoLayout.MONO) "영상" else "왼쪽 눈 영상"
-        }
-        texture = surface
-        val frame = object : FrameLayout(this) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val width = MeasureSpec.getSize(widthMeasureSpec)
-                val height = MeasureSpec.getSize(heightMeasureSpec)
-                val size = video.videoSize
-                val encodedAspect = if (size.width > 0 && size.height > 0)
-                    size.width * size.pixelWidthHeightRatio / size.height else 16f / 9
-                val aspect = presentation.displayAspect(encodedAspect)
-                val factor = if (projectionMode == Projection.FLAT) sizes[sizeIndex] / sizes.last() else 1f
-                surface.measure(
-                    MeasureSpec.makeMeasureSpec((minOf(width.toFloat(), height * aspect) * factor).toInt(), MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec((minOf(height.toFloat(), width / aspect) * factor).toInt(), MeasureSpec.EXACTLY),
-                )
-                setMeasuredDimension(width, height)
-            }
-        }
-        frame.addView(surface, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        stage.addView(frame, FrameLayout.LayoutParams(-1, -1))
-        video.setVideoTextureView(surface)
+    private fun updateTransport(video: ExoPlayer) {
+        chrome.playback(when {
+            video.playbackState == Player.STATE_ENDED -> "다시 재생"
+            video.playWhenReady -> "일시정지"
+            else -> "재생"
+        }, video.isCurrentMediaItemSeekable)
     }
 
     private fun showVideoOptions() {
@@ -586,15 +575,12 @@ class MainActivity : ComponentActivity() {
 
     private fun replaceMedia() {
         saveVideoPosition()
-        presenter?.close()
-        panorama?.close()
-        panorama = null
+        output.clear()
         panoramaPose = null
         player?.release()
-        player = null
-        image = null
+        media = null
         localVideoUri = null
-        captions.visibility = View.GONE
+        chrome.captions.visibility = View.GONE
         reversed = false
         resumePlayback = false
     }

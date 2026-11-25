@@ -7,6 +7,7 @@ import android.media.ThumbnailUtils
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.text.TextUtils
 import android.util.LruCache
 import android.util.Size
 import android.view.View
@@ -14,12 +15,14 @@ import android.view.ViewGroup
 import android.webkit.MimeTypeMap
 import android.widget.BaseAdapter
 import android.widget.ImageView
-import android.widget.ListView
+import android.widget.GridView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts as Contracts
 import androidx.lifecycle.lifecycleScope
+import com.example.stereoviewer.MediaPresentation
+import com.example.stereoviewer.Projection
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -309,7 +312,14 @@ internal class GalleryController(
             else -> items.sortedBy { it.name.lowercase() }
         }
         val dialogBuilder = AlertDialog.Builder(activity).setTitle(title).setPositiveButton("닫기", null)
-        val list = ListView(activity)
+        val list = GridView(activity).apply {
+            numColumns = GridView.AUTO_FIT
+            columnWidth = activity.dp(132)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            horizontalSpacing = activity.dp(8)
+            verticalSpacing = activity.dp(12)
+            setPadding(activity.dp(12), activity.dp(8), activity.dp(12), activity.dp(8))
+        }
         var sortButton: View? = null
         val pending = mutableMapOf<ImageView, Job>()
         list.adapter = object : BaseAdapter() {
@@ -317,20 +327,43 @@ internal class GalleryController(
             override fun getItem(index: Int) = index
             override fun getItemId(index: Int) = index.toLong()
             override fun getView(index: Int, reusable: View?, parent: ViewGroup): View {
-                val row = reusable as? ViewGroup ?: activity.row().apply {
-                    setPadding(activity.dp(14), activity.dp(4), activity.dp(16), activity.dp(4))
+                val row = reusable as? ViewGroup ?: activity.column().apply {
+                    setPadding(activity.dp(4), activity.dp(4), activity.dp(4), activity.dp(4))
                     addView(ImageView(activity).apply {
                         scaleType = ImageView.ScaleType.CENTER_CROP
                         setBackgroundColor(Color.rgb(238, 243, 247))
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }, activity.dp(72), activity.dp(52))
-                    addView(activity.label("", 16).apply { setPadding(activity.dp(12), 0, 0, 0) })
+                    }, -1, activity.dp(88))
+                    addView(activity.label("", 14).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.MIDDLE
+                        setPadding(0, activity.dp(4), 0, 0)
+                    })
+                    addView(activity.label("", 14).apply {
+                        maxLines = 1
+                        setPadding(0, 0, 0, 0)
+                    })
                 }
                 val icon = row.getChildAt(0) as ImageView
                 val label = row.getChildAt(1) as TextView
+                val info = row.getChildAt(2) as TextView
                 pending.remove(icon)?.cancel()
                 val entry = entries.getOrNull(index - folders.size)
-                label.text = entry?.name ?: "폴더  " + folders[index].first
+                label.text = entry?.name ?: folders[index].first
+                val current = entry != null && queue.getOrNull(position)?.uri == entry.uri
+                row.setBackgroundColor(if (current) Color.rgb(227, 246, 246) else Color.TRANSPARENT)
+                info.text = if (entry == null) "폴더" else {
+                    val hint = MediaPresentation.fromFilename(entry.name)
+                    val format = when {
+                        hint.projection == Projection.VR180 -> "VR180"
+                        hint.projection == Projection.VR360 -> "VR360"
+                        hint.layout.horizontal -> "SBS"
+                        hint.layout.vertical -> "상하 3D"
+                        else -> null
+                    }
+                    listOfNotNull(if (entry.isVideo) "영상" else "사진", format, "현재 항목".takeIf { current })
+                        .joinToString(" · ")
+                }
                 icon.setImageResource(if (entry?.isVideo == true) android.R.drawable.ic_media_play
                     else android.R.drawable.ic_menu_gallery)
                 icon.scaleType = if (entry == null) ImageView.ScaleType.CENTER_INSIDE else ImageView.ScaleType.CENTER_CROP
@@ -351,7 +384,6 @@ internal class GalleryController(
                 return row
             }
         }
-        list.dividerHeight = activity.dp(1)
         if (entries.isEmpty() && folders.isEmpty()) {
             dialogBuilder.setMessage("열 수 있는 미디어가 없습니다.")
         } else {
@@ -359,9 +391,11 @@ internal class GalleryController(
                 if (!keepOrder && entries.size > 1) {
                     sortButton = activity.action("정렬") { }.also { addView(it) }
                 }
-                addView(list, android.widget.LinearLayout.LayoutParams(-1, -2).apply {
-                    height = activity.dp(minOf(5, entries.size + folders.size) * 64)
-                })
+                val gridWidth = minOf(activity.resources.configuration.screenWidthDp, 920) - 24
+                val columns = maxOf(1, (gridWidth - 24) / 140)
+                val rows = (entries.size + folders.size + columns - 1) / columns
+                val height = minOf(rows * 148 + 16, activity.resources.configuration.screenHeightDp / 2)
+                addView(list, android.widget.LinearLayout.LayoutParams(-1, activity.dp(height)))
             })
         }
         if (entries.isNotEmpty()) dialogBuilder.setNeutralButton("슬라이드쇼") { _, _ -> start(entries, 0, true) }
@@ -384,10 +418,12 @@ internal class GalleryController(
         }
         dialog.setOnDismissListener { pending.values.forEach(Job::cancel); pending.clear() }
         dialog.show()
+        val width = minOf(activity.resources.configuration.screenWidthDp - 24, 920)
+        dialog.window?.setLayout(activity.dp(width), -2)
     }
 
     private fun loadThumbnail(entry: GalleryEntry): Bitmap? = try {
-        val size = Size(144, 104)
+        val size = Size(288, 180)
         if (entry.uri.scheme == "file") {
             val file = File(requireNotNull(entry.uri.path))
             if (entry.isVideo) ThumbnailUtils.createVideoThumbnail(file, size, null)

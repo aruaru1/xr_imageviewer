@@ -43,4 +43,4 @@ Android SDK 36, JDK 17과 Gradle Wrapper가 필요합니다. SDK 경로는 각 �
 
 SceneCore 1.0.0-beta01, Media3 1.10.0, Kotlin 2.0.21, AGP 8.13.2를 사용합니다. 라이브러리 minSdk는 24이며 `StereoImages.decode`에는 API 28 이상이 필요합니다. 앱 minSdk는 29입니다. Quest_HUD 병합 통합은 별도 검증이 필요합니다.
 
-[immerGallery 기능 비교](docs/IMMERGALLERY.md) · [구현 계획 및 검토](docs/PLAN.md) · [의존성과 라이선스](docs/LICENSES.md)
+[뷰어 구조와 화면 재설계](docs/VIEWER_REDESIGN.md) · [immerGallery 기능 비교](docs/IMMERGALLERY.md) · [초기 구현 계획](docs/PLAN.md) · [의존성과 라이선스](docs/LICENSES.md)

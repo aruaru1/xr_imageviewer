@@ -27,6 +27,8 @@ class StereoPresenter(
     private var entity: SurfaceEntity? = null
     private var player: Player? = null
     private var videoListener: Player.Listener? = null
+    private var quadAspect: Float? = null
+    private var quadScale = 1f
 
     fun showImage(bitmap: Bitmap, layout: StereoLayout, swap: Boolean = false) =
         showImage(bitmap, MediaPresentation(layout), swap)
@@ -75,7 +77,9 @@ class StereoPresenter(
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (presentation.projection != Projection.FLAT || videoSize.width <= 0 || videoSize.height <= 0) return
                 val encodedAspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
-                target.shape = quad(presentation.displayAspect(encodedAspect), scale)
+                val aspect = presentation.displayAspect(encodedAspect)
+                quadAspect = aspect
+                target.shape = quad(aspect, quadScale)
             }
         }
         videoListener = listener
@@ -93,6 +97,13 @@ class StereoPresenter(
         entity?.setPose(newPoseInParent)
     }
 
+    /** Resizes an attached flat view without changing the photo or decoder surface. */
+    fun resize(scale: Float) {
+        val aspect = quadAspect ?: return
+        quadScale = scale
+        entity?.shape = quad(aspect, scale)
+    }
+
     private fun create(presentation: MediaPresentation, encodedAspect: Float, scale: Float): SurfaceEntity {
         // The Canvas producer and a video decoder require separate surfaces.
         close()
@@ -103,7 +114,12 @@ class StereoPresenter(
             else -> SurfaceEntity.StereoMode.MONO
         }
         val shape = when (presentation.projection) {
-            Projection.FLAT -> quad(presentation.displayAspect(encodedAspect), scale)
+            Projection.FLAT -> {
+                val aspect = presentation.displayAspect(encodedAspect)
+                quadAspect = aspect
+                quadScale = scale
+                quad(aspect, scale)
+            }
             Projection.VR180 -> SurfaceEntity.Shape.Hemisphere(12f)
             Projection.VR360 -> SurfaceEntity.Shape.Sphere(12f)
         }
@@ -125,5 +141,6 @@ class StereoPresenter(
         videoListener = null
         player = null
         entity = null
+        quadAspect = null
     }
 }

@@ -79,7 +79,8 @@ class MainActivity : ComponentActivity() {
     private var automaticProjection = Projection.FLAT
     private var sizeIndex = 1
     private val sizes = floatArrayOf(0.8f, 1f, 1.16f)
-    private val presentation get() = MediaPresentation(layout, projectionMode)
+    private val presentation get() = if (pairPreviewDialog != null) MediaPresentation(StereoLayout.SBS_FULL)
+        else MediaPresentation(layout, projectionMode)
     private var localVideoUri: Uri? = null
     private var xrSession: Session? = null
     private var panoramaPose: Pose? = null
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
     private var spatialCapability = false
     private var scene: Scene? = null
     private var editor: PairEditor? = null
+    private var pairPreviewDialog: Dialog? = null
     private var resumePlayback = false
     private val capabilitiesChanged = Consumer<Set<SpatialCapability>> { capabilities ->
         val available = SpatialCapability.SPATIAL_3D_CONTENT in capabilities
@@ -151,6 +153,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    pairPreviewDialog != null -> returnToPairEditor()
                     wantsSpatial -> exitSpace()
                     media != null -> {
                         loading?.cancel()
@@ -248,6 +251,7 @@ class MainActivity : ComponentActivity() {
             ViewerAction.MAKE_STEREO -> openEditor()
             ViewerAction.PREVIOUS -> gallery.step(-1)
             ViewerAction.NEXT -> gallery.step(1)
+            ViewerAction.RETURN_TO_EDITOR -> returnToPairEditor()
             ViewerAction.SETTINGS -> showViewingSettings()
             ViewerAction.SPACE -> {
                 val currentScene = scene ?: return
@@ -482,21 +486,22 @@ class MainActivity : ComponentActivity() {
             }
         } else output.show(current, request)
 
-        val formatLabel = when (layout) {
+        val formatLabel = when (request.presentation.layout) {
             StereoLayout.MONO -> "2D"
             StereoLayout.SBS_FULL -> "SBS Full"
             StereoLayout.SBS_HALF -> "SBS Half"
             StereoLayout.TB_FULL -> "상하 Full"
             StereoLayout.TB_HALF -> "상하 Half"
         }
-        val projectionLabel = when (projectionMode) {
+        val projectionLabel = when (request.presentation.projection) {
             Projection.FLAT -> ""
             Projection.VR180 -> " · VR180"
             Projection.VR360 -> " · VR360"
         }
-        val detection = if (mode.selectedItemPosition == 0 && projection.selectedItemPosition == 0) "자동 · " else ""
+        val detection = if (pairPreviewDialog == null && mode.selectedItemPosition == 0 && projection.selectedItemPosition == 0)
+            "자동 · " else ""
         chrome.show(current?.title, video != null, scene != null, wantsSpatial, inSpace,
-            detection + formatLabel + projectionLabel)
+            detection + formatLabel + projectionLabel, editingPair = pairPreviewDialog != null)
         swap.visibility = if (current is ViewerMedia.Photo && layout != StereoLayout.MONO) View.VISIBLE else View.GONE
         swap.text = if (reversed) "눈 순서 복원" else "눈 순서 전환"
         size.visibility = if (inSpace && projectionMode == Projection.FLAT) View.VISIBLE else View.GONE
@@ -599,14 +604,40 @@ class MainActivity : ComponentActivity() {
             save = { export.launch("stereo-sbs.jpg") },
             reopen = { uri ->
                 dialog.dismiss()
-                mode.setSelection(StereoLayout.SBS_FULL.ordinal + 1)
-                projection.setSelection(Projection.FLAT.ordinal + 1)
+                layout = StereoLayout.SBS_FULL
+                projectionMode = Projection.FLAT
+                mode.setSelection(layout.ordinal + 1)
+                projection.setSelection(projectionMode.ordinal + 1)
                 gallery.adoptSingle(uri)
+            },
+            inspect = { bitmap ->
+                dialog.hide()
+                gallery.clearCurrent()
+                loading?.cancel()
+                replaceMedia()
+                pairPreviewDialog = dialog
+                media = ViewerMedia.Photo("입체 미리보기", bitmap)
+                report(if (scene == null) "이 기기에서는 한쪽 눈의 이미지가 표시됩니다." else "")
+                if (!wantsSpatial && scene != null) handleViewerAction(ViewerAction.SPACE) else showOutput()
             },
         )
         editor = panel
         dialog.setContentView(ScrollView(this).apply { addView(panel) })
-        dialog.setOnDismissListener { panel.close(); editor = null }
+        dialog.setOnDismissListener {
+            panel.close()
+            if (pairPreviewDialog === dialog) pairPreviewDialog = null
+            editor = null
+        }
+        dialog.show()
+        dialog.window?.setLayout(-1, -2)
+    }
+
+    private fun returnToPairEditor() {
+        val dialog = pairPreviewDialog ?: return
+        pairPreviewDialog = null
+        replaceMedia()
+        report("")
+        if (wantsSpatial) exitSpace() else showOutput()
         dialog.show()
         dialog.window?.setLayout(-1, -2)
     }
@@ -628,6 +659,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         scene?.removeSpatialCapabilitiesChangedListener(capabilitiesChanged)
+        pairPreviewDialog?.dismiss()
         editor?.close()
         gallery.close()
         replaceMedia()

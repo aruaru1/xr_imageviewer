@@ -4,13 +4,20 @@ import android.annotation.SuppressLint
 import android.text.util.Linkify
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.ActivityNotFoundException
+import android.content.ContentResolver
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.BadParcelableException
 import android.os.Bundle
+import android.os.Process
+import android.provider.MediaStore
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -22,6 +29,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts as Contracts
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.AudioAttributes
@@ -125,6 +133,7 @@ class MainActivity : ComponentActivity() {
     private val pairPhoto = registerForActivityResult(Contracts.PickVisualMedia()) { it?.let { editor?.load(it) } }
     private val pairFile = registerForActivityResult(Contracts.OpenDocument()) { it?.let { editor?.load(it) } }
     private val export = registerForActivityResult(Contracts.CreateDocument("image/jpeg")) { it?.let { editor?.write(it) } }
+    private val googlePhotos = GooglePhotosPicker(this)
 
     private val subtitle = registerForActivityResult(Contracts.OpenDocument()) { uri ->
         val video = player
@@ -209,6 +218,7 @@ class MainActivity : ComponentActivity() {
             packageManager.hasSystemFeature("android.software.xr.immersive")) {
             lifecycleScope.launch { initializeXr() }
         }
+        if (savedInstanceState == null) receiveSharedMedia(intent)
         lifecycleScope.launch {
             while (true) {
                 player?.let { if (it.duration > 0) chrome.progress((it.currentPosition * 1000 / it.duration).toInt()) }
@@ -294,17 +304,96 @@ class MainActivity : ComponentActivity() {
 
     private fun showSources() {
         AlertDialog.Builder(this).setTitle("미디어 열기")
-            .setItems(arrayOf("사진 앱 · Google 포토", "파일·디스크", "갤러리·폴더", "WebDAV", "SMB·DLNA", "SBS 사진 만들기", "라이선스")) { _, index ->
+            .setItems(arrayOf("기기 사진 선택기", "Google 포토", "파일·디스크", "갤러리·폴더", "WebDAV", "SMB·DLNA", "SBS 사진 만들기", "라이선스")) { _, index ->
                 when (index) {
                     0 -> photos.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
-                    1 -> files.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
-                    2 -> gallery.show()
-                    3 -> nas.open()
-                    4 -> network.open()
-                    5 -> openEditor()
-                    6 -> showLicenses()
+                    1 -> showGooglePhotosSources()
+                    2 -> files.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
+                    3 -> gallery.show()
+                    4 -> nas.open()
+                    5 -> network.open()
+                    6 -> openEditor()
+                    7 -> showLicenses()
                 }
             }.setNegativeButton("닫기", null).show()
+    }
+
+    private fun showGooglePhotosSources() {
+        AlertDialog.Builder(this).setTitle("Google 포토")
+            .setItems(arrayOf("클라우드 미디어 설정", "Google 포토 앱 열기", "Google 포토 사진으로 SBS 만들기")) { _, index ->
+                when (index) {
+                    0 -> openCloudMediaSettings()
+                    1 -> openGooglePhotosApp()
+                    2 -> openEditor()
+                }
+            }.setNegativeButton("닫기", null).show()
+    }
+
+    private fun openCloudMediaSettings() {
+        try {
+            startActivity(Intent(MediaStore.ACTION_PICK_IMAGES_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            AlertDialog.Builder(this).setTitle("클라우드 미디어 설정")
+                .setMessage("이 기기에서는 사진 선택기 설정을 열 수 없습니다. Google 포토의 설정에서 클라우드 미디어 옵션을 확인하세요.")
+                .setPositiveButton("확인", null).show()
+        }
+    }
+
+    private fun openGooglePhotosApp() {
+        val launch = listOf("com.google.android.apps.photosxr", "com.google.android.apps.photos")
+            .firstNotNullOfOrNull(packageManager::getLaunchIntentForPackage)
+        if (launch != null) {
+            try {
+                startActivity(launch)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // The app may have been disabled after resolving the intent.
+            }
+        }
+        AlertDialog.Builder(this).setTitle("Google 포토 앱")
+            .setMessage("이 기기에서 Google 포토 앱을 열 수 없습니다. 설치 여부나 클라우드 미디어 공급자 설정을 확인하세요.")
+            .setPositiveButton("확인", null).show()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveSharedMedia(intent)
+    }
+
+    private fun receiveSharedMedia(intent: Intent) {
+        val type = intent.type.orEmpty()
+        val mixed = intent.action == Intent.ACTION_SEND_MULTIPLE && type == "*/*"
+        if (!mixed && !type.startsWith("image/") && !type.startsWith("video/")) return
+        val shares: List<*> = try {
+            when (intent.action) {
+                Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+                Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                else -> return
+            }
+        } catch (_: BadParcelableException) {
+            emptyList<Uri>()
+        }
+        val items = shares.ifEmpty {
+            intent.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }.orEmpty()
+        }.filterIsInstance<Uri>().distinct().filter { uri ->
+            uri.scheme == ContentResolver.SCHEME_CONTENT &&
+                checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        if (items.isEmpty()) {
+            report("공유된 사진이나 영상에 접근할 수 없습니다.")
+            return
+        }
+        val dialog = editorDialog
+        if (dialog == null) gallery.adoptShared(items)
+        else AlertDialog.Builder(this).setTitle("공유된 미디어 열기")
+            .setMessage("공유 미디어를 열면 현재 SBS 편집이 닫힙니다.")
+            .setNegativeButton("편집 계속", null)
+            .setPositiveButton("열기") { _, _ ->
+                if (pairPreviewDialog != null) returnToPairEditor()
+                dialog.dismiss()
+                gallery.adoptShared(items)
+            }.show()
     }
 
     private fun showViewingSettings() {
@@ -598,9 +687,22 @@ class MainActivity : ComponentActivity() {
         val panel = PairEditor(this,
             choose = {
                 AlertDialog.Builder(this).setTitle("원본 사진 열기")
-                    .setItems(arrayOf("사진 앱에서 열기", "파일 열기")) { _, index ->
-                        if (index == 0) pairPhoto.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageOnly))
-                        else pairFile.launch(arrayOf("image/*"))
+                    .setItems(arrayOf("기기 사진 선택기", "파일 열기", "Google 계정에서 선택")) { _, index ->
+                        when (index) {
+                            0 -> pairPhoto.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageOnly))
+                            1 -> pairFile.launch(arrayOf("image/*"))
+                            2 -> AlertDialog.Builder(this).setTitle("Google 포토에서 SBS 원본 가져오기")
+                                .setMessage("XR Image Viewer는 선택한 사진 한 장만 받아 이 기기에서 SBS 편집에 사용합니다. " +
+                                    "가져온 원본은 저장하거나 다른 서비스에 전송하지 않습니다. JPEG 저장을 누르면 합성본이 저장됩니다.")
+                                .setNegativeButton("취소", null)
+                                .setPositiveButton("Google 계정 선택") { _, _ ->
+                                    val target = editor ?: return@setPositiveButton
+                                    val eye = target.selectedEye
+                                    googlePhotos.start { read ->
+                                        if (editor === target) target.load(eye, read)
+                                    }
+                                }.show()
+                        }
                     }.show()
             },
             save = { export.launch("stereo-sbs.jpg") },
@@ -676,6 +778,7 @@ class MainActivity : ComponentActivity() {
         scene?.removeSpatialCapabilitiesChangedListener(capabilitiesChanged)
         editorDialog?.dismiss()
         editor?.close()
+        googlePhotos.close()
         gallery.close()
         replaceMedia()
         super.onDestroy()

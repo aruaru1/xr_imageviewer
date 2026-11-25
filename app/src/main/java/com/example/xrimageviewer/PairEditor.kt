@@ -56,6 +56,7 @@ internal class PairEditor(
     private var theme = Theme.entries.firstOrNull { it.name == preferences.getString("pair_theme", null) } ?: Theme.SYSTEM
     private val slots = arrayOfNulls<Bitmap>(2)
     private var selected = 0
+    val selectedEye get() = selected
     private var swapped = false
     private var exported: Uri? = null
     private var io: Job? = null
@@ -293,17 +294,18 @@ internal class PairEditor(
         reopenButton.isEnabled = idle
     }
 
-    fun load(uri: Uri) {
+    fun load(uri: Uri) = load(selected) {
+        StereoImages.decode(ImageDecoder.createSource(activity.contentResolver, uri), maxEdge = 2048)
+    }
+
+    fun load(eye: Int, read: () -> Bitmap) {
         if (io?.isActive == true) return
-        val eye = selected
         cancelAlignment()
         render?.cancel()
         render = null
         io = activity.lifecycleScope.launch {
             try {
-                slots[eye] = withContext(Dispatchers.IO) {
-                    StereoImages.decode(ImageDecoder.createSource(activity.contentResolver, uri), maxEdge = 2048)
-                }
+                slots[eye] = withContext(Dispatchers.IO) { read() }
                 leftButton.text = if (slots[0] == null) "왼쪽 사진 열기" else "왼쪽 다시 선택"
                 rightButton.text = if (slots[1] == null) "오른쪽 사진 열기" else "오른쪽 다시 선택"
                 val left = slots[0]

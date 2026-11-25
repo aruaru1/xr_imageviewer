@@ -12,6 +12,12 @@ https://developers.google.com/ar/develop/terms
 ARCore SDK 바이너리 라이선스
 https://github.com/google-ar/arcore-android-sdk/blob/main/LICENSE
 
+Google Play services Auth 22.0.0 및 Google Photos Picker API
+https://developers.google.com/android/guides/setup
+https://developers.google.com/terms
+https://developers.google.com/photos/support/api-policy
+SDK 배포본의 제3자 고지: licenses/GOOGLE_PLAY_SERVICES_AUTH_NOTICES.txt
+
 Apache License 2.0
 AndroidX 및 Jetpack XR · The Android Open Source Project
 Media3 · The Android Open Source Project

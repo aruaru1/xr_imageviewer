@@ -136,6 +136,17 @@ internal class GalleryController(
         }
     }
 
+    fun adoptShared(uris: List<Uri>) {
+        load("공유된 항목 확인 중…") {
+            val entries = uris.map { describe(it, null) }.filter { it.mimeType != null }
+            if (entries.isEmpty()) throw IOException("No supported media")
+            withContext(Dispatchers.Main) {
+                if (entries.size == 1) start(entries, 0, false)
+                else showEntries("공유된 미디어", entries, keepOrder = true)
+            }
+        }
+    }
+
     fun clearCurrent() {
         listing?.cancel()
         stopSlideshow(false)

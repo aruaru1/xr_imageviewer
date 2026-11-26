@@ -26,6 +26,7 @@ OkHttp 및 Okio · Square
 Kotlin 및 kotlinx.coroutines · JetBrains
 JSpecify 및 기타 Apache-2.0 전이 의존성
 SMBJ 0.14.0 및 asn-one 0.6.0 · Jeroen van Erp와 프로젝트 기여자
+Material Symbols 아이콘 · Google
 https://www.apache.org/licenses/LICENSE-2.0
 
 SMB 읽기에 사용되는 추가 런타임 의존성

@@ -1,17 +1,15 @@
 package com.example.xrimageviewer
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
-import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -24,117 +22,201 @@ internal enum class ViewerAction {
     SIZE_SMALL, SIZE_DEFAULT, SIZE_LARGE, RECENTER, SWAP_EYES,
 }
 
+/**
+ * Viewer shell. Home is a short launcher; the panel viewer is content-first with a floating glass
+ * toolbar that fades after a few idle seconds (tap the picture to bring it back); Full Space shows a
+ * compact glass dock with the spatial controls.
+ */
 internal class ViewerChrome(
     private val context: Context,
-    onAction: (ViewerAction) -> Unit,
+    private val onAction: (ViewerAction) -> Unit,
     onSeek: (Int) -> Unit,
 ) {
-    private val ink = Color.WHITE
-    private val muted = Color.rgb(203, 213, 225)
-    private val canvas = Color.rgb(23, 32, 51)
-    private val stageColor = Color.rgb(17, 24, 39)
-    private val accent = Color.rgb(23, 162, 164)
-    private val blue = Color.rgb(37, 99, 235)
+    private val palette = Palette.viewer(context)
+    private val glass = context.getColor(R.color.viewer_glass)
 
     val root = FrameLayout(context)
-    val stage = FrameLayout(context).apply { setBackgroundColor(stageColor) }
-    private val panel = context.column()
-    private val scroll = ScrollView(context).apply {
-        isFillViewport = true
-        clipToPadding = false
-        addView(panel)
+    val stage = FrameLayout(context).apply {
+        setBackgroundColor(palette.background)
+        contentDescription = null
+        setOnClickListener { toggleChrome() }
     }
-    private val heading = text("XR 미디어 뷰어", 28, ink).apply {
-        setTypeface(null, Typeface.BOLD)
-        maxLines = 1
+
+    // Shared pieces that move between pages.
+    private val status = context.text("", R.dimen.text_footnote, palette.label).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        gravity = Gravity.CENTER
+        maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
+        setPadding(context.dp(14), context.dp(8), context.dp(14), context.dp(8))
+        visibility = View.GONE
+    }
+    val captions = context.text("", R.dimen.text_body, Color.WHITE).apply {
+        gravity = Gravity.CENTER
+        setShadowLayer(context.dp(3).toFloat(), 0f, 0f, Color.BLACK)
+        setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
+        background = context.roundRect(0x99000000.toInt(), context.dp(10).toFloat())
+        visibility = View.GONE
+    }
+
+    // Home
+    private val home = buildHome()
+
+    // Panel viewer
+    private val title = context.text("", R.dimen.text_headline, palette.label, bold = true).apply {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.MIDDLE
         isAccessibilityHeading = true
     }
-    private val format = text("", 14, muted).apply {
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
+    private val format = context.text("", R.dimen.text_caption, palette.label).apply {
+        setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
+        background = context.roundRect(palette.fill, 999f)
     }
-    private val titleRow = context.row().apply {
-        addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(format, LinearLayout.LayoutParams(-2, -2).apply { marginStart = context.dp(10) })
-    }
-    private val explanation = text("사진이나 영상을 열어 감상하세요.", 16, muted)
-    private val status = text("", 14, muted).apply {
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        visibility = View.GONE
-    }
-    val captions = text("", 16, ink).apply { visibility = View.GONE }
-    private val open = button("미디어 열기", true) { onAction(ViewerAction.OPEN) }
-    private val gallery = button("갤러리") { onAction(ViewerAction.GALLERY) }
-    private val pair = button("SBS 만들기") { onAction(ViewerAction.MAKE_STEREO) }
-    private val settings = button("보기 설정") { onAction(ViewerAction.SETTINGS) }
-    private val space = button("공간 보기") { onAction(ViewerAction.SPACE) }
-    private val sources = actionRow(open, gallery)
-    private val home = context.column().apply {
-        addView(explanation, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = context.dp(16) })
-        addView(sources)
-        addView(pair, LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(8) })
-    }
-    private val previous = button("이전") { onAction(ViewerAction.PREVIOUS) }
-    private val next = button("다음") { onAction(ViewerAction.NEXT) }
-    private val play = button("재생") { onAction(ViewerAction.PLAY) }
-    private val transport = actionRow(previous, play, next)
-    private var pairPreview = false
-    private val reopen = button("미디어 열기") {
-        onAction(if (pairPreview) ViewerAction.RETURN_TO_EDITOR else ViewerAction.OPEN)
-    }
-    private val viewTools = actionRow(reopen, settings, space)
-    private val sizeButtons = listOf(
-        button("작게") { onAction(ViewerAction.SIZE_SMALL) },
-        button("기본") { onAction(ViewerAction.SIZE_DEFAULT) },
-        button("크게") { onAction(ViewerAction.SIZE_LARGE) },
-    ).onEach { it.contentDescription = "공간 화면 ${it.text}" }
-    private val sizeRow = actionRow(*sizeButtons.toTypedArray())
-    private val recenter = button("중심 맞추기") { onAction(ViewerAction.RECENTER) }
-    private val swapEyes = button("눈 순서 전환") { onAction(ViewerAction.SWAP_EYES) }
-    private val spaceTools = context.column().apply {
-        addView(sizeRow, LinearLayout.LayoutParams(-1, -2))
-        addView(actionRow(recenter, swapEyes), LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
-        visibility = View.GONE
+    private val topBar = context.row().apply {
+        setPadding(context.dp(20), context.dp(14), context.dp(20), context.dp(28))
+        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(context.getColor(R.color.viewer_scrim), Color.TRANSPARENT))
+        addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(format, LinearLayout.LayoutParams(-2, -2).apply { marginStart = context.dp(12) })
     }
     private var seeking = false
     private val seek = SeekBar(context).apply {
         contentDescription = "재생 위치"
         max = 1000
-        minimumHeight = context.dp(48)
+        keyProgressIncrement = 10
+        minimumHeight = context.dp(40)
+        progressTintList = android.content.res.ColorStateList.valueOf(palette.label)
+        thumbTintList = progressTintList
+        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(palette.tertiary)
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onStartTrackingTouch(seekBar: SeekBar) { seeking = true }
+            override fun onStartTrackingTouch(seekBar: SeekBar) { seeking = true; keepChrome() }
             override fun onStopTrackingTouch(seekBar: SeekBar) {
                 seeking = false
                 onSeek(seekBar.progress)
+                keepChrome()
             }
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser && !seeking) onSeek(progress)
+                if (fromUser && !seeking) { onSeek(progress); keepChrome() }
             }
         })
     }
-    private val viewer = context.column().apply {
-        addView(stage, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = context.dp(8) })
-        addView(transport)
-        addView(seek, LinearLayout.LayoutParams(-1, context.dp(48)))
-        addView(captions)
-        addView(spaceTools, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
-        addView(viewTools,LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+    private val previous = tool(R.drawable.ic_skip_previous, "이전 항목", ViewerAction.PREVIOUS)
+    private val play = tool(R.drawable.ic_play_arrow, "재생", ViewerAction.PLAY)
+    private val next = tool(R.drawable.ic_skip_next, "다음 항목", ViewerAction.NEXT)
+    private val open = tool(R.drawable.ic_photo_library, "미디어 열기", ViewerAction.OPEN)
+    private val settings = tool(R.drawable.ic_tune, "보기 설정", ViewerAction.SETTINGS)
+    private val divider = View(context).apply { setBackgroundColor(palette.separator) }
+    private val space = context.capsule("공간 보기", palette, Emphasis.PRIMARY, R.drawable.ic_fullscreen) {
+        act(ViewerAction.SPACE)
     }
+    private val returnToEditor = context.capsule("편집으로 돌아가기", palette, Emphasis.PRIMARY, R.drawable.ic_edit) {
+        act(ViewerAction.RETURN_TO_EDITOR)
+    }
+    private val toolbarRow = context.row().apply {
+        gravity = Gravity.CENTER
+        listOf(previous, play, next).forEach { addView(it, LinearLayout.LayoutParams(context.dp(48), context.dp(48))) }
+        addView(divider, LinearLayout.LayoutParams(1, context.dp(24)).apply {
+            marginStart = context.dp(8)
+            marginEnd = context.dp(8)
+        })
+        listOf(open, settings).forEach { addView(it, LinearLayout.LayoutParams(context.dp(48), context.dp(48))) }
+        addView(space, LinearLayout.LayoutParams(-2, -2).apply { marginStart = context.dp(8) })
+        addView(returnToEditor, LinearLayout.LayoutParams(-2, -2).apply { marginStart = context.dp(8) })
+    }
+    private val toolbar = context.column().apply {
+        setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
+        background = context.roundRect(glass, context.dp(30).toFloat(), palette.separator)
+        addView(seek, LinearLayout.LayoutParams(-1, -2).apply {
+            marginStart = context.dp(4)
+            marginEnd = context.dp(4)
+        })
+        addView(toolbarRow, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+    }
+    private val bottomArea = context.column().apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(context.dp(16), 0, context.dp(16), context.dp(16))
+    }
+    private val panelView = FrameLayout(context)
+
+    // Full Space dock
+    private val spaceTitle = context.text("", R.dimen.text_body, palette.label, bold = true).apply {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.MIDDLE
+    }
+    private val spaceFormat = context.text("", R.dimen.text_caption, palette.secondary)
+    private val spacePrevious = tool(R.drawable.ic_skip_previous, "이전 항목", ViewerAction.PREVIOUS)
+    private val spacePlay = tool(R.drawable.ic_play_arrow, "재생", ViewerAction.PLAY)
+    private val spaceNext = tool(R.drawable.ic_skip_next, "다음 항목", ViewerAction.NEXT)
+    private val spaceSettings = tool(R.drawable.ic_tune, "보기 설정", ViewerAction.SETTINGS)
+    private val sizeLabel = context.text("화면 크기", R.dimen.text_footnote, palette.secondary)
+    private val size = Segmented(context, palette, listOf("작게", "기본", "크게"), "공간 화면") { index ->
+        act(listOf(ViewerAction.SIZE_SMALL, ViewerAction.SIZE_DEFAULT, ViewerAction.SIZE_LARGE)[index])
+    }
+    private val recenter = context.capsule("중심 맞추기", palette, Emphasis.PLAIN, R.drawable.ic_center_focus_strong) {
+        act(ViewerAction.RECENTER)
+    }
+    private val swapEyes = context.capsule("눈 순서 전환", palette, Emphasis.PLAIN, R.drawable.ic_swap_horiz) {
+        act(ViewerAction.SWAP_EYES)
+    }
+    private val spaceReturnToEditor = context.capsule("편집으로 돌아가기", palette, Emphasis.PRIMARY, R.drawable.ic_edit) {
+        act(ViewerAction.RETURN_TO_EDITOR)
+    }
+    private val leaveSpace = context.capsule("패널로 돌아가기", palette, Emphasis.TINTED, R.drawable.ic_fullscreen_exit) {
+        act(ViewerAction.SPACE)
+    }
+    private val spaceSizeGroup = context.column().apply {
+        addView(sizeLabel, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = context.dp(6) })
+        addView(size, LinearLayout.LayoutParams(-1, -2))
+    }
+    private val spaceTools = context.row().apply {
+        addView(recenter, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(swapEyes, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = context.dp(8) })
+    }
+    private val spaceTransport = context.row().apply {
+        gravity = Gravity.CENTER
+        listOf(spacePrevious, spacePlay, spaceNext).forEach { addView(it, LinearLayout.LayoutParams(context.dp(48), context.dp(48))) }
+    }
+    private val spaceStatus = FrameLayout(context)
+    private val spaceDock = context.column().apply {
+        setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(16))
+        background = context.roundRect(glass, context.px(R.dimen.radius_sheet).toFloat(), palette.separator)
+        addView(context.row().apply {
+            addView(context.column().apply {
+                addView(spaceTitle)
+                addView(spaceFormat, LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(2) })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(spaceSettings, LinearLayout.LayoutParams(context.dp(48), context.dp(48)))
+        })
+        addView(spaceTransport, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
+        addView(spaceSizeGroup, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+        addView(spaceTools, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(12) })
+        addView(context.row().apply {
+            addView(spaceReturnToEditor, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = context.dp(8) })
+            addView(leaveSpace, LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(12) })
+        addView(spaceStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+    }
+
     private enum class Page { HOME, PANEL, SPACE }
     private var page: Page? = null
+    private var chromeVisible = true
+    private var hasVideo = false
+    private val hideChrome = Runnable { setChromeVisible(false) }
+    private val clearStatus = Runnable { report("") }
+    private val accessibility = context.getSystemService(AccessibilityManager::class.java)
 
     init {
+        root.setBackgroundColor(palette.background)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-        panel.setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(12))
-        panel.addView(titleRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = context.dp(10) })
-        panel.addView(home)
-        panel.addView(viewer, LinearLayout.LayoutParams(-1, 0, 1f))
-        panel.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+        panelView.addView(stage, FrameLayout.LayoutParams(-1, -1))
+        panelView.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        bottomArea.addView(captions, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = context.dp(12) })
+        bottomArea.addView(toolbar, LinearLayout.LayoutParams(-2, -2))
+        panelView.addView(bottomArea, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         show(null, false, false, false, false)
     }
 
@@ -150,41 +232,46 @@ internal class ViewerChrome(
         spaceControls: SpaceControls? = null,
     ) {
         val hasMedia = mediaTitle != null
-        val title = if (hasMedia) mediaTitle.orEmpty().ifBlank { "미디어 뷰어" } else "XR 미디어 뷰어"
-        if (heading.text.toString() != title) heading.text = title
-        heading.textSize = if (hasMedia) 16f else 28f
+        val name = mediaTitle.orEmpty().ifBlank { "미디어" }
+        hasVideo = video
+        title.text = name
+        spaceTitle.text = name
         format.text = formatLabel
-        format.visibility = if (hasMedia && formatLabel.isNotBlank()) View.VISIBLE else View.GONE
-        home.visibility = if (hasMedia) View.GONE else View.VISIBLE
-        viewer.visibility = if (hasMedia) View.VISIBLE else View.GONE
-        stage.visibility = if (inSpace) View.GONE else View.VISIBLE
-        space.visibility = if (spaceAvailable) View.VISIBLE else View.GONE
-        space.text = when {
-            inSpace -> "패널로 돌아가기"
-            spaceRequested -> "공간 열기 취소"
-            else -> "공간 보기"
+        format.visibility = if (formatLabel.isBlank()) View.GONE else View.VISIBLE
+        spaceFormat.text = formatLabel
+        spaceFormat.visibility = format.visibility
+
+        // Toolbar contents
+        val navigate = navigation.visible && !editingPair
+        for ((button, enabled) in listOf(previous to navigation.previous, next to navigation.next,
+            spacePrevious to navigation.previous, spaceNext to navigation.next)) {
+            button.visibility = if (navigate) View.VISIBLE else View.GONE
+            button.isEnabled = enabled
+            button.alpha = if (enabled) 1f else 0.35f
         }
         play.visibility = if (video) View.VISIBLE else View.GONE
+        spacePlay.visibility = play.visibility
         seek.visibility = play.visibility
-        pairPreview = editingPair
-        previous.visibility = if (editingPair || !navigation.visible) View.GONE else View.VISIBLE
-        next.visibility = previous.visibility
-        setUsable(previous, navigation.previous)
-        setUsable(next, navigation.next)
-        transport.visibility = if (play.visibility == View.VISIBLE || previous.visibility == View.VISIBLE) View.VISIBLE else View.GONE
-        settings.visibility = if (editingPair) View.GONE else View.VISIBLE
+        val leading = navigate || video
+        divider.visibility = if (leading) View.VISIBLE else View.GONE
+        open.visibility = if (editingPair) View.GONE else View.VISIBLE
+        settings.visibility = open.visibility
+        spaceSettings.visibility = open.visibility
+        space.visibility = if (spaceAvailable && !editingPair) View.VISIBLE else View.GONE
+        space.text = if (spaceRequested) "공간 열기 취소" else "공간 보기"
+        returnToEditor.visibility = if (editingPair) View.VISIBLE else View.GONE
+        spaceTransport.visibility = if (navigate || video) View.VISIBLE else View.GONE
+
+        // Full Space dock
         val tools = spaceControls.takeIf { inSpace && !editingPair }
-        spaceTools.visibility = if (tools == null) View.GONE else View.VISIBLE
-        sizeRow.visibility = if (tools?.sizeIndex == null) View.GONE else View.VISIBLE
-        sizeButtons.forEachIndexed { index, button ->
-            val selected = index == tools?.sizeIndex
-            button.isSelected = selected
-            button.background = buttonBackground(primary = selected)
-        }
+        spaceSizeGroup.visibility = if (tools?.sizeIndex == null) View.GONE else View.VISIBLE
+        tools?.sizeIndex?.let { if (size.selectedItemPosition != it) size.select(it) }
+        recenter.visibility = if (tools == null) View.GONE else View.VISIBLE
         swapEyes.visibility = if (tools?.reversed == null) View.GONE else View.VISIBLE
         swapEyes.text = if (tools?.reversed == true) "눈 순서 복원" else "눈 순서 전환"
-        reopen.text = if (editingPair) "편집으로 돌아가기" else "미디어 열기"
-        reopen.visibility = if (inSpace && !editingPair) View.GONE else View.VISIBLE
+        spaceTools.visibility = recenter.visibility
+        spaceReturnToEditor.visibility = if (editingPair) View.VISIBLE else View.GONE
+
         val nextPage = when {
             inSpace -> Page.SPACE
             hasMedia -> Page.PANEL
@@ -193,83 +280,155 @@ internal class ViewerChrome(
         if (page != nextPage) {
             page = nextPage
             root.removeAllViews()
-            scroll.removeView(panel)
-            viewer.layoutParams = LinearLayout.LayoutParams(-1, if (inSpace) -2 else 0, if (inSpace) 0f else 1f)
-            space.background = buttonBackground(primary = !inSpace)
-            panel.background = if (inSpace) rounded(canvas, 0x33FFFFFF, 14) else null
-            root.setBackgroundColor(if (inSpace) Color.TRANSPARENT else canvas)
-            if (nextPage == Page.HOME) {
-                scroll.addView(panel)
-                root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
-            } else {
-                root.addView(panel, FrameLayout.LayoutParams(
-                    if (inSpace) context.dp(368) else -1,
-                    if (inSpace) -2 else -1,
-                    if (inSpace) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.TOP,
-                ))
+            (status.parent as? ViewGroup)?.removeView(status)
+            root.setBackgroundColor(if (nextPage == Page.SPACE) Color.TRANSPARENT else palette.background)
+            when (nextPage) {
+                Page.HOME -> {
+                    root.addView(home, FrameLayout.LayoutParams(-1, -1))
+                    homeStatus.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL))
+                    status.background = null
+                    status.setTextColor(palette.secondary)
+                }
+                Page.PANEL -> {
+                    root.addView(panelView, FrameLayout.LayoutParams(-1, -1))
+                    // Above the toolbar, out of the middle of the picture.
+                    bottomArea.addView(status, 0, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = context.dp(10) })
+                    status.background = context.roundRect(glass, 999f)
+                    status.setTextColor(palette.label)
+                }
+                Page.SPACE -> {
+                    root.addView(spaceDock, FrameLayout.LayoutParams(context.dp(420), -2,
+                        Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = context.dp(8) })
+                    spaceStatus.addView(status, FrameLayout.LayoutParams(-1, -2))
+                    status.background = null
+                    status.setTextColor(palette.secondary)
+                }
             }
+            setChromeVisible(true)
         }
+        keepChrome()
     }
 
     fun report(message: String) {
+        root.removeCallbacks(clearStatus)
         status.text = message
         status.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
+        // Progress messages ("…") stay until replaced; results fade after a few seconds.
+        if (message.isNotBlank() && !message.endsWith("…")) root.postDelayed(clearStatus, 5_000)
     }
 
     fun playback(label: String, seekable: Boolean) {
-        play.text = label
+        val playing = label == "일시정지"
+        val iconId = when (label) {
+            "일시정지" -> R.drawable.ic_pause
+            "다시 재생" -> R.drawable.ic_replay
+            else -> R.drawable.ic_play_arrow
+        }
+        for (button in listOf(play, spacePlay)) {
+            button.setImageDrawable(context.icon(iconId, palette.label))
+            button.contentDescription = label
+        }
         seek.isEnabled = seekable
+        if (!playing) setChromeVisible(true)
+        keepChrome()
     }
 
     fun progress(percent: Int) {
         if (!seeking) seek.progress = percent
     }
 
-    private fun setUsable(button: Button, usable: Boolean) {
-        button.isEnabled = usable
-        button.alpha = if (usable) 1f else 0.4f
+    private fun act(action: ViewerAction) {
+        keepChrome()
+        onAction(action)
     }
 
-    private fun actionRow(vararg buttons: Button) = context.row().apply {
-        buttons.forEachIndexed { index, item ->
-            addView(item, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                if (index < buttons.lastIndex) marginEnd = context.dp(8)
+    private fun tool(iconId: Int, description: String, action: ViewerAction) =
+        context.iconButton(iconId, description, palette) { act(action) }
+
+    private fun toggleChrome() {
+        if (page != Page.PANEL) return
+        setChromeVisible(!chromeVisible)
+        keepChrome()
+    }
+
+    /** Restarts the idle timer. The panel toolbar fades only while a picture is on screen. */
+    private fun keepChrome() {
+        root.removeCallbacks(hideChrome)
+        val canHide = page == Page.PANEL && !seeking && !accessibility.isTouchExplorationEnabled
+        if (canHide && chromeVisible) root.postDelayed(hideChrome, if (hasVideo) 3_000 else 4_000)
+    }
+
+    private fun setChromeVisible(visible: Boolean) {
+        if (visible == chromeVisible && (topBar.visibility == View.VISIBLE) == visible) return
+        chromeVisible = visible
+        for (view in listOf(topBar, toolbar)) {
+            view.animate().cancel()
+            if (visible) {
+                view.visibility = View.VISIBLE
+                view.animate().alpha(1f).setDuration(180).start()
+            } else {
+                view.animate().alpha(0f).setDuration(240).withEndAction { if (!chromeVisible) view.visibility = View.INVISIBLE }.start()
+            }
+        }
+    }
+
+    // Home -----------------------------------------------------------------------------------------
+
+    private lateinit var homeStatus: FrameLayout
+
+    private fun buildHome(): View {
+        val column = context.column().apply {
+            setPadding(context.dp(28), context.dp(40), context.dp(28), context.dp(28))
+        }
+        column.addView(context.text("XR 미디어 뷰어", R.dimen.text_large_title, palette.label, bold = true).apply {
+            isAccessibilityHeading = true
+        })
+        column.addView(context.text("사진이나 영상을 열어 감상하세요.", R.dimen.text_body, palette.secondary),
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(8) })
+        column.addView(context.capsule("미디어 열기", palette, Emphasis.PRIMARY, R.drawable.ic_photo_library, large = true) {
+            onAction(ViewerAction.OPEN)
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(28) })
+        column.addView(context.row().apply {
+            addView(tile(R.drawable.ic_grid_view, "갤러리", "폴더 · 즐겨찾기 · 슬라이드쇼", ViewerAction.GALLERY),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = context.dp(12) })
+            addView(tile(R.drawable.ic_view_in_ar, "SBS 만들기", "두 장의 사진으로 입체 사진", ViewerAction.MAKE_STEREO),
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(12) })
+        homeStatus = FrameLayout(context)
+        column.addView(homeStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(16) })
+        val capped = object : FrameLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val max = context.dp(640)
+                val width = MeasureSpec.getSize(widthMeasureSpec)
+                super.onMeasure(if (width > max) MeasureSpec.makeMeasureSpec(max, MeasureSpec.EXACTLY) else widthMeasureSpec,
+                    heightMeasureSpec)
+            }
+        }
+        capped.addView(column)
+        return ScrollView(context).apply {
+            isFillViewport = true
+            addView(FrameLayout(context).apply {
+                addView(capped, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL))
             })
         }
     }
 
-    private fun text(value: String, sp: Int, color: Int) = TextView(context).apply {
-        text = value
-        textSize = sp.toFloat()
-        setTextColor(color)
-    }
-
-    private fun button(value: String, primary: Boolean = false, click: () -> Unit) = Button(context).apply {
-        text = value
-        textSize = 16f
-        isAllCaps = false
-        minHeight = context.dp(56)
-        minimumHeight = minHeight
-        minWidth = 0
-        minimumWidth = 0
-        setPadding(context.dp(8), 0, context.dp(8), 0)
-        setTextColor(ink)
-        background = buttonBackground(primary)
-        setOnClickListener { click() }
-    }
-
-    private fun buttonBackground(primary: Boolean): RippleDrawable {
-        val fill = if (primary) blue else Color.rgb(42, 50, 67)
-        val states = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), rounded(fill, accent, 8, 2))
-            addState(intArrayOf(), rounded(fill, if (primary) blue else 0x33FFFFFF, 8))
-        }
-        return RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), states, null)
-    }
-
-    private fun rounded(fill: Int, border: Int, radius: Int, stroke: Int = 1) = GradientDrawable().apply {
-        setColor(fill)
-        setStroke(context.dp(stroke), border)
-        cornerRadius = context.dp(radius).toFloat()
+    private fun tile(iconId: Int, label: String, caption: String, action: ViewerAction) = context.column().apply {
+        setPadding(context.dp(18), context.dp(18), context.dp(18), context.dp(18))
+        minimumHeight = context.dp(124)
+        isClickable = true
+        isFocusable = true
+        contentDescription = "$label, $caption"
+        background = context.capsuleBackground(palette.copy(fill = palette.surface), Emphasis.PLAIN,
+            context.px(R.dimen.radius_card).toFloat())
+        addView(ImageView(context).apply {
+            setImageDrawable(context.icon(iconId, palette.accent))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(context.dp(28), context.dp(28)))
+        addView(context.text(label, R.dimen.text_headline, palette.label, bold = true),
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(20) })
+        addView(context.text(caption, R.dimen.text_footnote, palette.secondary).apply { maxLines = 2 },
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(4) })
+        setOnClickListener { onAction(action) }
     }
 }

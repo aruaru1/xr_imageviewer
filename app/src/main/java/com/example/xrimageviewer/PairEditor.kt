@@ -42,17 +42,6 @@ internal class PairEditor(
 ) : LinearLayout(activity) {
     private enum class Theme(val title: String) { SYSTEM("시스템 설정"), LIGHT("라이트"), DARK("다크") }
 
-    private data class Colors(
-        val panel: Int, val dock: Int, val ink: Int, val muted: Int, val button: Int, val line: Int,
-        val matte: Int, val primary: Int, val onPrimary: Int, val focus: Int,
-    )
-
-    private val light = Colors(0xffeceef0.toInt(), 0xffe1e5e9.toInt(), 0xff14181f.toInt(),
-        0xff505966.toInt(), 0xffe9ebef.toInt(), 0xffbdc3cd.toInt(), 0xffa2abb3.toInt(),
-        0xff202632.toInt(), Color.WHITE, 0xff2c5776.toInt())
-    private val dark = Colors(0xff222830.toInt(), 0xff252d36.toInt(), 0xffedf1f4.toInt(),
-        0xffb6c0cd.toInt(), 0xff2c343e.toInt(), 0xff46525f.toInt(), 0xff49545e.toInt(),
-        0xffa9cbe0.toInt(), 0xff152632.toInt(), 0xffa9cbe0.toInt())
     private val preferences = activity.getPreferences(0)
     private var theme = Theme.entries.firstOrNull { it.name == preferences.getString("pair_theme", null) } ?: Theme.SYSTEM
     private val slots = arrayOfNulls<Bitmap>(2)
@@ -64,8 +53,8 @@ internal class PairEditor(
     private var render: Job? = null
     private var alignment: Job? = null
     private var previewBitmap: Bitmap? = null
-    private val title = activity.label("SBS 사진 만들기", 26).apply {
-        setTypeface(null, Typeface.BOLD)
+    private val title = activity.label("SBS 사진 만들기", 24).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         isAccessibilityHeading = true
     }
     private val status = activity.label("왼쪽과 오른쪽 원본 사진을 선택하세요.", 14).apply {
@@ -79,10 +68,10 @@ internal class PairEditor(
         contentDescription = "왼쪽·오른쪽 합성 미리보기"
     }
     private val eyeLabels = listOf("왼쪽 눈", "오른쪽 눈").map { activity.label(it, 14) }
-    private val xValue = activity.label("가로 기준 · 0 px", 14)
-    private val yValue = activity.label("세로 이동 · 0 px", 14)
-    private val rollValue = activity.label("회전 · 0°", 14)
-    private val scaleValue = activity.label("배율 · 100%", 14)
+    private val xValue = activity.label("0 px", 14)
+    private val yValue = activity.label("0 px", 14)
+    private val rollValue = activity.label("0.0°", 14)
+    private val scaleValue = activity.label("100.0%", 14)
     private val x = slider("가로 기준")
     private val y = slider("세로 이동")
     private val roll = slider("회전", PairSliders.roll)
@@ -100,29 +89,40 @@ internal class PairEditor(
     private val saveButton = activity.action("JPEG 저장", onClick = save)
     private val inspectButton = activity.action("입체 미리보기", true) { previewBitmap?.let(inspect) }
     private val reopenButton = activity.action("저장본 열기") { exported?.let(reopen) }
-    private val backButton = activity.action("‹", onClick = dismiss).apply { contentDescription = "편집 닫기" }
-    private val themeButton = activity.action("테마") { chooseTheme() }
+    private val backButton = activity.action("", onClick = dismiss).apply { contentDescription = "편집 닫기" }
+    private val themeButton = activity.action("", onClick = { chooseTheme() }).apply { contentDescription = "테마" }
+    /** Leading icons for the capsule buttons; null keeps a text-only button. */
+    private val buttonIcons = mapOf(
+        backButton to R.drawable.ic_chevron_left, themeButton to R.drawable.ic_palette,
+        leftButton to R.drawable.ic_add_photo_alternate, rightButton to R.drawable.ic_add_photo_alternate,
+        swapButton to R.drawable.ic_swap_horiz, saveButton to R.drawable.ic_download,
+        inspectButton to R.drawable.ic_view_in_ar, reopenButton to R.drawable.ic_image,
+        autoButton to R.drawable.ic_auto_fix_high, resetButton to R.drawable.ic_restart_alt,
+    )
     private val card = activity.column()
     private val dock = activity.column()
     private val upperActions = activity.row()
     private val lowerActions = activity.row()
     private var dockColumns = 0
+    private val fineNames = listOf("가로 기준", "세로 이동", "회전", "배율").map { activity.label(it, 14) }
     private val fineControls = activity.column().apply {
-        addView(xValue)
-        addView(this@PairEditor.x)
-        addView(yValue)
-        addView(this@PairEditor.y)
-        addView(rollValue)
-        addView(roll)
-        addView(scaleValue)
-        addView(scale)
-        addView(buttonRow(autoButton, resetButton))
+        listOf(xValue to this@PairEditor.x, yValue to this@PairEditor.y, rollValue to roll, scaleValue to scale)
+            .forEachIndexed { index, (value, slider) ->
+                addView(activity.row().apply {
+                    setPadding(activity.dp(8), 0, activity.dp(8), 0)
+                    addView(fineNames[index], LayoutParams(0, -2, 1f))
+                    addView(value, LayoutParams(-2, -2))
+                })
+                addView(slider)
+            }
+        addView(buttonRow(autoButton, resetButton), LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
         visibility = View.GONE
     }
     private val fineButton = activity.action("세부 조정") {
         val opening = fineControls.visibility != View.VISIBLE
         fineControls.visibility = if (opening) View.VISIBLE else View.GONE
         fineButtonText(opening)
+        applyTheme()
     }
 
     init {
@@ -200,7 +200,10 @@ internal class PairEditor(
 
     /** Dialogs opened from the editor follow its light/dark/system choice instead of the dark viewer. */
     fun dialogContext(): Context = ContextThemeWrapper(activity,
-        if (isDark()) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
+        if (isDark()) R.style.Theme_XrImageViewer_Dialog_EditorDark else R.style.Theme_XrImageViewer_Dialog_EditorLight)
+
+    /** The editor's current Spatial Daylight palette, for sheets opened from it. */
+    val palette: Palette get() = Palette.editor(activity, isDark())
 
     /** True when closing would throw away loaded photos or adjustments that are not in a saved JPEG. */
     val needsCloseConfirmation: Boolean
@@ -218,43 +221,43 @@ internal class PairEditor(
     }
 
     fun applyTheme() {
-        val colors = if (isDark()) dark else light
-        card.background = rounded(colors.panel, 0, 32)
-        dock.background = rounded(colors.dock, colors.line, 23)
-        preview.background = rounded(colors.matte, 0, 18)
-        title.setTextColor(colors.ink)
-        for (label in listOf(status, geometry, xValue, yValue, rollValue, scaleValue)) label.setTextColor(colors.muted)
+        val colors = palette
+        val dark = isDark()
+        val matte = activity.getColor(if (dark) R.color.editor_dark_matte else R.color.editor_light_matte)
+        card.background = rounded(colors.surface, 0, 28)
+        dock.background = rounded(colors.background, colors.separator, 26)
+        preview.background = rounded(matte, 0, 20)
+        title.setTextColor(colors.label)
+        for (label in listOf(status, geometry) + fineNames) label.setTextColor(colors.secondary)
+        for (label in listOf(xValue, yValue, rollValue, scaleValue)) label.setTextColor(colors.label)
         for (label in eyeLabels) {
-            label.setTextColor(colors.ink)
-            label.background = rounded(colors.panel, 0, 8)
-            label.setPadding(activity.dp(8), 0, activity.dp(8), 0)
+            label.setTextColor(colors.label)
+            label.textSize = 13f
+            label.background = activity.roundRect(colors.surface, 999f)
+            label.setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))
         }
         for (slider in listOf(x, y, roll, scale)) {
             slider.progressTintList = ColorStateList.valueOf(colors.focus)
             slider.thumbTintList = ColorStateList.valueOf(colors.focus)
+            slider.progressBackgroundTintList = ColorStateList.valueOf(colors.separator)
         }
+        val fineOpen = fineControls.visibility == View.VISIBLE
         for (button in listOf(backButton, themeButton, leftButton, rightButton, swapButton, autoButton,
             resetButton, fineButton, saveButton, inspectButton, reopenButton)) {
-            val primary = button === inspectButton
-            val fill = if (primary) colors.primary else colors.button
-            val stroke = if (primary) colors.primary else colors.line
-            val focus = if (primary) colors.onPrimary else colors.focus
-            val states = StateListDrawable().apply {
-                addState(intArrayOf(-android.R.attr.state_enabled), rounded(colors.dock, colors.line, 14))
-                addState(intArrayOf(android.R.attr.state_focused), rounded(fill, focus, 14, 3))
-                addState(intArrayOf(android.R.attr.state_hovered), rounded(fill, focus, 14, 2))
-                addState(intArrayOf(), rounded(fill, stroke, 14))
+            val emphasis = when {
+                button === inspectButton -> Emphasis.PRIMARY
+                button === fineButton && fineOpen -> Emphasis.TINTED
+                else -> Emphasis.PLAIN
             }
-            button.background = RippleDrawable(ColorStateList.valueOf(if (isDark()) 0x25ffffff else 0x28000000), states, null)
-            button.setTextColor(ColorStateList(
-                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-                intArrayOf(colors.muted, if (primary) colors.onPrimary else colors.ink),
-            ))
-            button.minHeight = activity.dp(56)
+            val icon = if (button === fineButton) R.drawable.ic_tune else buttonIcons[button]
+            button.applyCapsule(colors, emphasis, icon)
+            val iconOnly = button === backButton || button === themeButton
+            button.minHeight = activity.dp(52)
             button.minimumHeight = button.minHeight
-            button.minWidth = activity.dp(56)
+            button.minWidth = activity.dp(52)
             button.minimumWidth = button.minWidth
-            button.setPadding(activity.dp(8), 0, activity.dp(8), 0)
+            button.setPadding(activity.dp(if (iconOnly) 14 else 12), 0, activity.dp(if (iconOnly) 14 else 12), 0)
+            if (iconOnly) button.compoundDrawablePadding = 0
         }
     }
 
@@ -265,7 +268,8 @@ internal class PairEditor(
     }
 
     private fun fineButtonText(opening: Boolean) {
-        fineButton.text = if (opening) "세부 조정 접기" else "세부 조정"
+        fineButton.isSelected = opening
+        if (Build.VERSION.SDK_INT >= 30) fineButton.stateDescription = if (opening) "펼침" else "접힘"
     }
 
     private fun slider(name: String, spec: SliderSpec? = null) = SeekBar(activity).apply {
@@ -403,10 +407,10 @@ internal class PairEditor(
         val right = slots[1] ?: return
         val adjustment = currentAdjustment()
         val reverse = swapped
-        xValue.text = "가로 기준 · ${adjustment.dx} px"
-        yValue.text = "세로 이동 · ${adjustment.dy} px"
-        rollValue.text = "회전 · ${roll.progress / 10f}°"
-        scaleValue.text = "배율 · ${scale.progress / 10f}%"
+        xValue.text = "${adjustment.dx} px"
+        yValue.text = "${adjustment.dy} px"
+        rollValue.text = "${roll.progress / 10f}°"
+        scaleValue.text = "${scale.progress / 10f}%"
         if (Build.VERSION.SDK_INT >= 30) {
             x.stateDescription = "${adjustment.dx} px"
             y.stateDescription = "${adjustment.dy} px"

@@ -57,6 +57,7 @@ internal class GalleryController(
     private val thumbnails = LruCache<Uri, Bitmap>(40)
     private val thumbnailSlots = Semaphore(2)
     private val music = GalleryMusic(activity, report)
+    private val palette by lazy { Palette.viewer(activity) }
     private val favorites = readEntries("favorites").toMutableList()
     private val recents = readEntries("recents").toMutableList()
     private var queue = emptyList<GalleryEntry>()
@@ -100,35 +101,55 @@ internal class GalleryController(
 
     fun show() {
         val folder = settings.getString("folder", null)?.let(Uri::parse)
-        val actions = mutableListOf<Pair<String, () -> Unit>>()
-        actions += "미디어 폴더 선택" to { folderPicker.launch(folder) }
-        if (folder != null) actions += "마지막 폴더 열기" to {
-            showFolder(folder, listOf(DocumentsContract.getTreeDocumentId(folder)))
+        val open = buildList {
+            add(SheetItem("미디어 폴더 선택", R.drawable.ic_folder_open, "폴더를 기억해 다음에 바로 열기") {
+                folderPicker.launch(folder)
+            })
+            if (folder != null) add(SheetItem("마지막 폴더 열기", R.drawable.ic_folder, opensMore = true) {
+                showFolder(folder, listOf(DocumentsContract.getTreeDocumentId(folder)))
+            })
+            add(SheetItem("사진 앱에서 여러 항목 선택", R.drawable.ic_photo_library) {
+                photoPicker.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
+            })
+            add(SheetItem("여러 파일 선택", R.drawable.ic_description) {
+                filesPicker.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
+            })
         }
-        actions += "사진 앱에서 여러 항목 선택" to {
-            photoPicker.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
+        val collections = listOf(
+            SheetItem("즐겨찾기", R.drawable.ic_star, opensMore = true) { showEntries("즐겨찾기", favorites.filter(::stillAccessible)) },
+            SheetItem("최근 본 항목", R.drawable.ic_history, opensMore = true) {
+                showEntries("최근 본 항목", recents.filter(::stillAccessible), keepOrder = true)
+            },
+            SheetItem("현재 재생 순서", R.drawable.ic_playlist_play, trailing = queue.size.takeIf { it > 0 }?.let { "${it}개" },
+                opensMore = true) { showEntries("현재 재생 순서", queue, keepOrder = true) },
+        )
+        val show = buildList {
+            add(SheetItem(if (slideshow) "슬라이드쇼 종료" else "슬라이드쇼 시작", R.drawable.ic_slideshow) {
+                if (slideshow) stopSlideshow() else if (queue.isNotEmpty()) playAt(position.coerceAtLeast(0), true)
+                else report("슬라이드쇼에 사용할 항목을 먼저 여세요.")
+            })
+            add(SheetItem("사진 표시 시간", R.drawable.ic_timer, trailing = "${slideSeconds}초") { chooseInterval() })
+            add(SheetItem("배경 음악 선택", R.drawable.ic_music_note) { audioPicker.launch(arrayOf("audio/*")) })
+            if (music.hasSelection) add(SheetItem("배경 음악 끄기", R.drawable.ic_music_off) {
+                music.select(null)
+                report("배경 음악을 껐습니다.")
+            })
         }
-        actions += "여러 파일 선택" to { filesPicker.launch(arrayOf("image/*", "video/*", "application/octet-stream")) }
-        actions += "즐겨찾기" to { showEntries("즐겨찾기", favorites.filter(::stillAccessible)) }
-        actions += "최근 본 항목" to { showEntries("최근 본 항목", recents.filter(::stillAccessible), keepOrder = true) }
-        actions += "현재 재생 순서" to { showEntries("현재 재생 순서", queue, keepOrder = true) }
-        actions += (if (slideshow) "슬라이드쇼 종료" else "슬라이드쇼 시작") to {
-            if (slideshow) stopSlideshow() else if (queue.isNotEmpty()) playAt(position.coerceAtLeast(0), true)
-            else report("슬라이드쇼에 사용할 항목을 먼저 여세요.")
-        }
-        actions += "슬라이드쇼 간격 · " + slideSeconds + "초" to { chooseInterval() }
-        actions += "배경 음악 선택" to { audioPicker.launch(arrayOf("audio/*")) }
-        if (music.hasSelection) actions += "배경 음악 끄기" to { music.select(null); report("배경 음악을 껐습니다.") }
-        actions += "ZIP 갤러리 가져오기" to { zipPicker.launch(arrayOf("application/zip", "application/octet-stream")) }
-        actions += "가져온 갤러리" to {
-            load("가져온 파일 확인 중…") {
-                val entries = importedEntries(importedRoot)
-                withContext(Dispatchers.Main) { showEntries("가져온 갤러리", entries) }
-            }
-        }
-        AlertDialog.Builder(activity).setTitle("갤러리")
-            .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
-            .setNegativeButton("닫기", null).show()
+        val archive = listOf(
+            SheetItem("ZIP 갤러리 가져오기", R.drawable.ic_folder_zip) {
+                zipPicker.launch(arrayOf("application/zip", "application/octet-stream"))
+            },
+            SheetItem("가져온 갤러리", R.drawable.ic_inventory_2, opensMore = true) {
+                load("가져온 파일 확인 중…") {
+                    val entries = importedEntries(importedRoot)
+                    withContext(Dispatchers.Main) { showEntries("가져온 갤러리", entries) }
+                }
+            },
+        )
+        Sheet.show(activity, palette, "갤러리", listOf(
+            SheetSection("열기", open), SheetSection("모음", collections),
+            SheetSection("슬라이드쇼", show), SheetSection("ZIP", archive),
+        ))
     }
 
     fun adoptSingle(uri: Uri, durable: Boolean = false) {
@@ -336,6 +357,7 @@ internal class GalleryController(
         up: (() -> Unit)? = null,
         keepOrder: Boolean = false,
     ) {
+        report("")
         val entries = if (keepOrder) items else when (sort) {
             1 -> items.sortedByDescending { it.name.lowercase() }
             2 -> items.sortedWith(compareByDescending<GalleryEntry> { it.modified }.thenBy { it.name.lowercase() })
@@ -358,20 +380,21 @@ internal class GalleryController(
             override fun getItemId(index: Int) = index.toLong()
             override fun getView(index: Int, reusable: View?, parent: ViewGroup): View {
                 val row = reusable as? ViewGroup ?: activity.column().apply {
-                    setPadding(activity.dp(4), activity.dp(4), activity.dp(4), activity.dp(4))
+                    setPadding(activity.dp(4), activity.dp(4), activity.dp(4), activity.dp(8))
                     addView(ImageView(activity).apply {
                         scaleType = ImageView.ScaleType.CENTER_CROP
-                        setBackgroundColor(Color.argb(28, 255, 255, 255))
+                        background = activity.roundRect(palette.fill, activity.dp(14).toFloat())
+                        clipToOutline = true
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }, -1, activity.dp(88))
-                    addView(activity.label("", 14).apply {
+                    }, -1, activity.dp(92))
+                    addView(activity.text("", R.dimen.text_footnote, palette.label).apply {
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.MIDDLE
-                        setPadding(0, activity.dp(4), 0, 0)
+                        setPadding(activity.dp(2), activity.dp(8), activity.dp(2), 0)
                     })
-                    addView(activity.label("", 14).apply {
+                    addView(activity.text("", R.dimen.text_caption, palette.secondary).apply {
                         maxLines = 1
-                        setPadding(0, 0, 0, 0)
+                        setPadding(activity.dp(2), activity.dp(3), activity.dp(2), 0)
                     })
                 }
                 val icon = row.getChildAt(0) as ImageView
@@ -381,7 +404,9 @@ internal class GalleryController(
                 val entry = entries.getOrNull(index - folders.size)
                 label.text = entry?.name ?: folders[index].first
                 val current = entry != null && queue.getOrNull(position)?.uri == entry.uri
-                row.setBackgroundColor(if (current) Color.argb(64, 23, 162, 164) else Color.TRANSPARENT)
+                icon.foreground = if (current) activity.roundRect(Color.TRANSPARENT, activity.dp(14).toFloat(),
+                    palette.accent, activity.dp(3)) else null
+                info.setTextColor(if (current) palette.accent else palette.secondary)
                 info.text = if (entry == null) "폴더" else {
                     val hint = MediaPresentation.fromFilename(entry.name)
                     val format = when {
@@ -394,18 +419,22 @@ internal class GalleryController(
                     listOfNotNull(if (entry.isVideo) "영상" else "사진", format, "현재 항목".takeIf { current })
                         .joinToString(" · ")
                 }
-                icon.setImageResource(if (entry?.isVideo == true) android.R.drawable.ic_media_play
-                    else android.R.drawable.ic_menu_gallery)
-                icon.scaleType = if (entry == null) ImageView.ScaleType.CENTER_INSIDE else ImageView.ScaleType.CENTER_CROP
+                icon.setImageDrawable(activity.icon(when {
+                    entry == null -> R.drawable.ic_folder
+                    entry.isVideo -> R.drawable.ic_play_arrow
+                    else -> R.drawable.ic_image
+                }, palette.tertiary))
+                icon.scaleType = ImageView.ScaleType.CENTER
                 if (entry != null) {
                     val cached = thumbnails.get(entry.uri)
-                    if (cached != null) icon.setImageBitmap(cached)
+                    if (cached != null) { icon.scaleType = ImageView.ScaleType.CENTER_CROP; icon.setImageBitmap(cached) }
                     else pending[icon] = activity.lifecycleScope.launch {
                         val bitmap = thumbnailSlots.withPermit {
                             withContext(Dispatchers.IO) { loadThumbnail(entry) }
                         }
                         if (bitmap != null) {
                             thumbnails.put(entry.uri, bitmap)
+                            icon.scaleType = ImageView.ScaleType.CENTER_CROP
                             icon.setImageBitmap(bitmap)
                         }
                         pending.remove(icon)
@@ -419,7 +448,12 @@ internal class GalleryController(
         } else {
             dialogBuilder.setView(activity.column().apply {
                 if (!keepOrder && entries.size > 1) {
-                    sortButton = activity.action("정렬") { }.also { addView(it) }
+                    sortButton = activity.capsule("정렬", palette, Emphasis.PLAIN, R.drawable.ic_tune) { }.also {
+                        addView(it, android.widget.LinearLayout.LayoutParams(-2, -2).apply {
+                            marginStart = activity.dp(16)
+                            bottomMargin = activity.dp(4)
+                        })
+                    }
                 }
                 val gridWidth = minOf(activity.resources.configuration.screenWidthDp, 920) - 24
                 val columns = maxOf(1, (gridWidth - 24) / 140)

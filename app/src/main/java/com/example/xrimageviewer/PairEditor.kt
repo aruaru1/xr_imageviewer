@@ -1,6 +1,7 @@
 package com.example.xrimageviewer
 
 import android.app.AlertDialog
+import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -197,10 +198,16 @@ internal class PairEditor(
     private fun isDark() = theme == Theme.DARK || theme == Theme.SYSTEM &&
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
+    /** Dialogs opened from the editor follow its light/dark/system choice instead of the dark viewer. */
+    fun dialogContext(): Context = ContextThemeWrapper(activity,
+        if (isDark()) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
+
+    /** True when closing would throw away loaded photos or adjustments that are not in a saved JPEG. */
+    val needsCloseConfirmation: Boolean
+        get() = needsDiscardConfirmation(slots.count { it != null }, exported != null)
+
     private fun chooseTheme() {
-        val dialogTheme = if (isDark()) android.R.style.Theme_Material_Dialog_Alert
-            else android.R.style.Theme_Material_Light_Dialog_Alert
-        AlertDialog.Builder(ContextThemeWrapper(activity, dialogTheme))
+        AlertDialog.Builder(dialogContext())
             .setTitle("편집 화면 테마")
             .setSingleChoiceItems(Theme.entries.map { it.title }.toTypedArray(), theme.ordinal) { dialog, index ->
                 theme = Theme.entries[index]

@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 
 internal enum class ViewerAction {
     OPEN, GALLERY, MAKE_STEREO, SPACE, SETTINGS, PREVIOUS, NEXT, PLAY, RETURN_TO_EDITOR,
+    SIZE_SMALL, SIZE_DEFAULT, SIZE_LARGE, RECENTER, SWAP_EYES,
 }
 
 internal class ViewerChrome(
@@ -83,6 +84,19 @@ internal class ViewerChrome(
         onAction(if (pairPreview) ViewerAction.RETURN_TO_EDITOR else ViewerAction.OPEN)
     }
     private val viewTools = actionRow(reopen, settings, space)
+    private val sizeButtons = listOf(
+        button("작게") { onAction(ViewerAction.SIZE_SMALL) },
+        button("기본") { onAction(ViewerAction.SIZE_DEFAULT) },
+        button("크게") { onAction(ViewerAction.SIZE_LARGE) },
+    ).onEach { it.contentDescription = "공간 화면 ${it.text}" }
+    private val sizeRow = actionRow(*sizeButtons.toTypedArray())
+    private val recenter = button("중심 맞추기") { onAction(ViewerAction.RECENTER) }
+    private val swapEyes = button("눈 순서 전환") { onAction(ViewerAction.SWAP_EYES) }
+    private val spaceTools = context.column().apply {
+        addView(sizeRow, LinearLayout.LayoutParams(-1, -2))
+        addView(actionRow(recenter, swapEyes), LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+        visibility = View.GONE
+    }
     private var seeking = false
     private val seek = SeekBar(context).apply {
         contentDescription = "재생 위치"
@@ -104,7 +118,8 @@ internal class ViewerChrome(
         addView(transport)
         addView(seek, LinearLayout.LayoutParams(-1, context.dp(48)))
         addView(captions)
-        addView(viewTools, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+        addView(spaceTools, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+        addView(viewTools,LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
     }
     private enum class Page { HOME, PANEL, SPACE }
     private var page: Page? = null
@@ -131,6 +146,8 @@ internal class ViewerChrome(
         inSpace: Boolean,
         formatLabel: String = "",
         editingPair: Boolean = false,
+        navigation: Navigation = Navigation.NONE,
+        spaceControls: SpaceControls? = null,
     ) {
         val hasMedia = mediaTitle != null
         val title = if (hasMedia) mediaTitle.orEmpty().ifBlank { "미디어 뷰어" } else "XR 미디어 뷰어"
@@ -150,9 +167,22 @@ internal class ViewerChrome(
         play.visibility = if (video) View.VISIBLE else View.GONE
         seek.visibility = play.visibility
         pairPreview = editingPair
-        previous.visibility = if (editingPair) View.GONE else View.VISIBLE
+        previous.visibility = if (editingPair || !navigation.visible) View.GONE else View.VISIBLE
         next.visibility = previous.visibility
-        settings.visibility = previous.visibility
+        setUsable(previous, navigation.previous)
+        setUsable(next, navigation.next)
+        transport.visibility = if (play.visibility == View.VISIBLE || previous.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        settings.visibility = if (editingPair) View.GONE else View.VISIBLE
+        val tools = spaceControls.takeIf { inSpace && !editingPair }
+        spaceTools.visibility = if (tools == null) View.GONE else View.VISIBLE
+        sizeRow.visibility = if (tools?.sizeIndex == null) View.GONE else View.VISIBLE
+        sizeButtons.forEachIndexed { index, button ->
+            val selected = index == tools?.sizeIndex
+            button.isSelected = selected
+            button.background = buttonBackground(primary = selected)
+        }
+        swapEyes.visibility = if (tools?.reversed == null) View.GONE else View.VISIBLE
+        swapEyes.text = if (tools?.reversed == true) "눈 순서 복원" else "눈 순서 전환"
         reopen.text = if (editingPair) "편집으로 돌아가기" else "미디어 열기"
         reopen.visibility = if (inSpace && !editingPair) View.GONE else View.VISIBLE
         val nextPage = when {
@@ -193,6 +223,11 @@ internal class ViewerChrome(
 
     fun progress(percent: Int) {
         if (!seeking) seek.progress = percent
+    }
+
+    private fun setUsable(button: Button, usable: Boolean) {
+        button.isEnabled = usable
+        button.alpha = if (usable) 1f else 0.4f
     }
 
     private fun actionRow(vararg buttons: Button) = context.row().apply {

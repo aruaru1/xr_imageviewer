@@ -3,6 +3,7 @@ package com.example.xrimageviewer
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -38,7 +39,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONException
 import org.json.JSONObject
 
-internal class GooglePhotosPicker(private val activity: ComponentActivity) {
+internal class GooglePhotosPicker(
+    private val activity: ComponentActivity,
+    /** Context for this picker's dialogs, so they follow the SBS editor's theme. */
+    private val dialogContext: () -> Context = { activity },
+) {
     private val client = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).followSslRedirects(false).build()
     private val api = "https://photospicker.googleapis.com/v1/".toHttpUrl()
     private val sessions = api.newBuilder().addPathSegment("sessions").build()
@@ -121,7 +126,7 @@ internal class GooglePhotosPicker(private val activity: ComponentActivity) {
         var nextCheck = SystemClock.elapsedRealtime() + interval
         var nextDelay = interval
         var opened = false
-        val dialog = AlertDialog.Builder(activity).setTitle("Google 포토")
+        val dialog = AlertDialog.Builder(dialogContext()).setTitle("Google 포토")
             .setMessage("위에서 선택한 Google 계정으로 포토에서 항목을 고른 뒤, 이 앱으로 돌아와 선택 완료를 확인하세요.")
             .setNeutralButton("포토 선택 화면 열기", null)
             .setNegativeButton("취소", null)
@@ -211,7 +216,7 @@ internal class GooglePhotosPicker(private val activity: ComponentActivity) {
 
     private fun showError(message: String) {
         if (!activity.isFinishing && !activity.isDestroyed) {
-            AlertDialog.Builder(activity).setTitle("Google 포토")
+            AlertDialog.Builder(dialogContext()).setTitle("Google 포토")
                 .setMessage(message).setPositiveButton("확인", null).show()
         }
     }

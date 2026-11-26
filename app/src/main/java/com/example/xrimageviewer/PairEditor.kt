@@ -84,8 +84,8 @@ internal class PairEditor(
     private val scaleValue = activity.label("배율 · 100%", 14)
     private val x = slider("가로 기준")
     private val y = slider("세로 이동")
-    private val roll = slider("회전").apply { min = -50; max = 50 }
-    private val scale = slider("배율").apply { max = 1030; min = 970; progress = 1000 }
+    private val roll = slider("회전", PairSliders.roll)
+    private val scale = slider("배율", PairSliders.scale)
     private val leftButton = activity.action("왼쪽 사진 열기") { selected = 0; choose() }
     private val rightButton = activity.action("오른쪽 사진 열기") { selected = 1; choose() }
     private val swapButton = activity.action("좌우 바꾸기") { swapped = !swapped; renderChanged() }
@@ -261,9 +261,17 @@ internal class PairEditor(
         fineButton.text = if (opening) "세부 조정 접기" else "세부 조정"
     }
 
-    private fun slider(name: String) = SeekBar(activity).apply {
+    private fun slider(name: String, spec: SliderSpec? = null) = SeekBar(activity).apply {
         contentDescription = name
         minimumHeight = activity.dp(48)
+        if (spec != null) {
+            // SeekBar recalculates the key step to about 1/20 of the range when min or max changes
+            // (0.8° for roll, 5.2% for scale), which overshoots and cannot return to neutral.
+            max = spec.max
+            min = spec.min
+            progress = spec.neutral
+            keyProgressIncrement = spec.keyStep
+        }
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar) = Unit

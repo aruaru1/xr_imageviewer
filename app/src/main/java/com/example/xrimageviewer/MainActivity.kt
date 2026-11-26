@@ -102,7 +102,13 @@ class MainActivity : ComponentActivity() {
     private var editor: PairEditor? = null
     private var editorDialog: Dialog? = null
     private var pairPreviewDialog: Dialog? = null
-    private var resumePlayback = false
+    private val holds = PlaybackHolds()
+    private var modeIndex = 0
+    private var projectionIndex = 0
+    /** Presentation for the current item only; never written to the viewing settings. */
+    private var forcedPresentation: MediaPresentation? = null
+    /** A JPEG the pair editor just saved; it opens as SBS Full, flat, without changing the user's mode. */
+    private var savedPairUri: Uri? = null
     private val capabilitiesChanged = Consumer<Set<SpatialCapability>> { capabilities ->
         val available = SpatialCapability.SPATIAL_3D_CONTENT in capabilities
         if (available) spaceRequest?.cancel()
@@ -181,13 +187,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
+        // Spinners report their first selection when the settings dialog is first laid out; only a real
+        // change of position is a user choice.
         mode = choice("눈 배치", listOf("자동 배치", "2D", "SBS Full", "SBS Half", "상하 Full", "상하 Half")) { index ->
-            val next = if (index == 0) automaticLayout else StereoLayout.entries[index - 1]
-            if (layout != next) { layout = next; showOutput() }
+            if (index != modeIndex) {
+                modeIndex = index
+                val next = if (index == 0) automaticLayout else StereoLayout.entries[index - 1]
+                if (layout != next) { layout = next; showOutput() }
+            }
         }
         projection = choice("투영", listOf("자동 투영", "평면", "VR180", "VR360")) { index ->
-            val next = if (index == 0) automaticProjection else Projection.entries[index - 1]
-            if (projectionMode != next) { projectionMode = next; showOutput() }
+            if (index != projectionIndex) {
+                projectionIndex = index
+                val next = if (index == 0) automaticProjection else Projection.entries[index - 1]
+                if (projectionMode != next) { projectionMode = next; showOutput() }
+            }
         }
         swap = action("눈 순서 전환") { reversed = !reversed; showOutput() }
         size = action("공간 화면 크기") { sizeIndex = (sizeIndex + 1) % sizes.size; showOutput() }
@@ -445,7 +459,9 @@ class MainActivity : ComponentActivity() {
         if (entry.isVideo) openVideo(entry.uri, null, entry.mimeType, entry.name)
         else {
             var hints = MediaPresentation.fromFilename(entry.name)
-            openImage(entry.name, entry.uri, infer = { hints }) {
+            val forced = SAVED_PAIR_PRESENTATION.takeIf { entry.uri == savedPairUri }
+            savedPairUri = null
+            openImage(entry.name, entry.uri, infer = { hints }, forced = forced) {
                 val metadata = readImageMetadata(contentResolver, entry.uri, entry.name.endsWith(".mpo", ignoreCase = true))
                 if (metadata.mpo != null) {
                     hints = MediaPresentation(StereoLayout.SBS_FULL)
@@ -461,14 +477,16 @@ class MainActivity : ComponentActivity() {
     private fun updateHint(hint: MediaPresentation) {
         automaticLayout = hint.layout
         automaticProjection = hint.projection
-        if (mode.selectedItemPosition == 0) layout = hint.layout
-        if (projection.selectedItemPosition == 0) projectionMode = hint.projection
+        val resolved = resolvePresentation(mode.selectedItemPosition, projection.selectedItemPosition, hint, forcedPresentation)
+        layout = resolved.layout
+        projectionMode = resolved.projection
     }
 
     private fun openImage(
         name: String,
         uri: Uri?,
         infer: () -> MediaPresentation = { MediaPresentation.fromFilename(name) },
+        forced: MediaPresentation? = null,
         read: () -> Bitmap,
     ) {
         loading?.cancel()
@@ -491,6 +509,7 @@ class MainActivity : ComponentActivity() {
             }
             replaceMedia()
             media = ViewerMedia.Photo(name, result)
+            forcedPresentation = forced
             updateHint(infer())
             report("${result.width} × ${result.height} · 사진")
             showOutput()
@@ -589,7 +608,8 @@ class MainActivity : ComponentActivity() {
             Projection.VR180 -> " · VR180"
             Projection.VR360 -> " · VR360"
         }
-        val detection = if (pairPreviewDialog == null && mode.selectedItemPosition == 0 && projection.selectedItemPosition == 0)
+        val detection = if (pairPreviewDialog == null && forcedPresentation == null &&
+            mode.selectedItemPosition == 0 && projection.selectedItemPosition == 0)
             "자동 · " else ""
         chrome.show(current?.title, video != null, scene != null, wantsSpatial, inSpace,
             detection + formatLabel + projectionLabel, editingPair = pairPreviewDialog != null)
@@ -678,12 +698,17 @@ class MainActivity : ComponentActivity() {
         localVideoUri = null
         chrome.captions.visibility = View.GONE
         reversed = false
-        resumePlayback = false
+        forcedPresentation = null
+        holds.forgetVideo()
     }
 
     private fun openEditor() {
+        holds.enterEditor(player?.playWhenReady == true)
         player?.pause()
+        gallery.holdForEditor()
         val dialog = Dialog(this)
+        // A tap beside the panel must not discard loaded photos and adjustments; use ‹ or Back to close.
+        dialog.setCanceledOnTouchOutside(false)
         val panel = PairEditor(this,
             choose = {
                 AlertDialog.Builder(this).setTitle("원본 사진 열기")
@@ -708,10 +733,7 @@ class MainActivity : ComponentActivity() {
             save = { export.launch("stereo-sbs.jpg") },
             reopen = { uri ->
                 dialog.dismiss()
-                layout = StereoLayout.SBS_FULL
-                projectionMode = Projection.FLAT
-                mode.setSelection(layout.ordinal + 1)
-                projection.setSelection(projectionMode.ordinal + 1)
+                savedPairUri = uri
                 gallery.adoptSingle(uri)
             },
             inspect = { bitmap ->
@@ -737,6 +759,8 @@ class MainActivity : ComponentActivity() {
             if (pairPreviewDialog === dialog) pairPreviewDialog = null
             editorDialog = null
             editor = null
+            gallery.releaseEditor()
+            if (holds.leaveEditor()) player?.play()
         }
         dialog.show()
         chrome.root.visibility = View.INVISIBLE
@@ -762,14 +786,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         gallery.resume()
-        if (resumePlayback) player?.play()
-        resumePlayback = false
+        if (holds.start()) player?.play()
     }
 
     override fun onStop() {
         gallery.suspend()
         saveVideoPosition()
-        resumePlayback = player?.playWhenReady == true
+        holds.stop(player?.playWhenReady == true)
         player?.pause()
         super.onStop()
     }

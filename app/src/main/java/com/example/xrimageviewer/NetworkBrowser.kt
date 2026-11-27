@@ -100,13 +100,13 @@ internal class NetworkBrowser(
                 }
             } catch (_: IOException) {
                 report("NAS를 열 수 없습니다. 주소, 계정 및 읽기 권한을 확인하세요.")
-                AlertDialog.Builder(activity).setTitle("NAS 폴더 열기 실패")
+                activity.alertBuilder().setTitle("NAS 폴더 열기 실패")
                     .setPositiveButton("연결 변경") { _, _ -> disconnect(); open() }
                     .setNegativeButton("닫기", null).show()
                 return@launch
             }
             report(if (entries.isEmpty()) "이 폴더에 지원되는 파일이 없습니다." else "NAS 폴더")
-            AlertDialog.Builder(activity).setTitle(folder.name)
+            activity.alertBuilder().setTitle(folder.name)
                 .setItems(entries.map { if (it.isDirectory) "${it.name}/" else it.name }.toTypedArray()) { _, index ->
                     val entry = entries[index]
                     when {

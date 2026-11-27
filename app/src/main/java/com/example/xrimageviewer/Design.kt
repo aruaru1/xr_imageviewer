@@ -42,8 +42,30 @@ internal data class Palette(
     val dark: Boolean,
     /** Surfaces use [GlassDrawable] over the current [Backdrop]; text stays light on the tinted glass. */
     val glass: Boolean = false,
+    /** Floating viewer chrome (toolbar, dock) when it is not glass. */
+    val chrome: Int = elevated,
+    /** Gradient behind the title over a photo. */
+    val scrim: Int = 0x99000000.toInt(),
 ) {
     companion object {
+        fun light(context: Context) = with(context) {
+            Palette(
+                getColor(R.color.light_background), getColor(R.color.light_surface),
+                getColor(R.color.light_elevated), getColor(R.color.light_fill),
+                getColor(R.color.light_separator), getColor(R.color.light_label),
+                getColor(R.color.light_label_secondary), getColor(R.color.light_label_tertiary),
+                getColor(R.color.light_accent), getColor(R.color.light_on_accent),
+                getColor(R.color.light_accent_fill), getColor(R.color.light_accent), dark = false,
+                chrome = getColor(R.color.light_chrome), scrim = getColor(R.color.light_scrim),
+            )
+        }
+
+        /** The viewer palette for a resolved [AppTheme]. */
+        fun forTheme(context: Context, theme: AppTheme) = when (theme) {
+            AppTheme.GLASS -> glass(context)
+            AppTheme.LIGHT -> light(context)
+            else -> viewer(context)
+        }
         fun glass(context: Context) = with(context) {
             Palette(
                 Color.TRANSPARENT, getColor(R.color.glass_tint), getColor(R.color.glass_tint_strong),
@@ -62,6 +84,7 @@ internal data class Palette(
                 getColor(R.color.viewer_label_secondary), getColor(R.color.viewer_label_tertiary),
                 getColor(R.color.viewer_accent), getColor(R.color.viewer_on_accent),
                 getColor(R.color.viewer_accent_fill), getColor(R.color.viewer_accent), dark = true,
+                chrome = getColor(R.color.viewer_glass), scrim = getColor(R.color.viewer_scrim),
             )
         }
 
@@ -91,7 +114,12 @@ internal enum class Emphasis { PRIMARY, TINTED, PLAIN }
 internal interface SheetHost {
     val sheetPalette: Palette
     val sheetBackdrop: Backdrop?
+    /** Context whose theme styles the remaining system dialogs (lists, messages) for the current theme. */
+    val dialogContext: Context
 }
+
+/** An AlertDialog builder in the current app theme. */
+internal fun Context.alertBuilder() = android.app.AlertDialog.Builder((this as? SheetHost)?.dialogContext ?: this)
 
 internal fun Context.px(dimen: Int): Int = resources.getDimensionPixelSize(dimen)
 

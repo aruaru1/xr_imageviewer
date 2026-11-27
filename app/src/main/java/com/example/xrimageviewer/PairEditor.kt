@@ -42,7 +42,10 @@ internal class PairEditor(
     private val themeChanged: (AppTheme) -> Unit = {},
 ) : LinearLayout(activity) {
     private val preferences = activity.getPreferences(0)
-    private var theme = AppTheme.parse(preferences.getString(AppTheme.KEY, null))
+    private var theme = resolvedTheme()
+
+    private fun resolvedTheme() = AppTheme.resolve(preferences.getString(AppTheme.KEY, null),
+        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
 
     /** What the editor's glass panels sample: a blurred copy of the photos being edited. */
     val backdrop = Backdrop()
@@ -200,8 +203,7 @@ internal class PairEditor(
 
     private fun isGlass() = theme == AppTheme.GLASS
 
-    private fun isDark() = theme == AppTheme.DARK || theme == AppTheme.GLASS || theme == AppTheme.SYSTEM &&
-        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private fun isDark() = theme == AppTheme.DARK || theme == AppTheme.GLASS
 
     /** Dialogs opened from the editor follow its light/dark/system choice instead of the dark viewer. */
     fun dialogContext(): Context = ContextThemeWrapper(activity,
@@ -215,8 +217,8 @@ internal class PairEditor(
         get() = needsDiscardConfirmation(slots.count { it != null }, exported != null)
 
     private fun chooseTheme() {
-        Sheet.show(activity, palette, "테마", listOf(SheetSection("라이트·다크·시스템은 이 편집기에, 글래스는 앱 전체에 적용됩니다.",
-            AppTheme.entries.map { option ->
+        Sheet.show(activity, palette, "테마", listOf(SheetSection("앱 전체에 적용됩니다.",
+            AppTheme.choices.map { option ->
                 SheetItem(option.title, R.drawable.ic_palette, trailing = if (option == theme) "사용 중" else null) {
                     theme = option
                     preferences.edit().putString(AppTheme.KEY, theme.name).apply()
@@ -227,7 +229,7 @@ internal class PairEditor(
     }
 
     fun applyTheme() {
-        theme = AppTheme.parse(preferences.getString(AppTheme.KEY, null))
+        theme = resolvedTheme()
         val colors = palette
         val dark = isDark()
         val matte = activity.getColor(if (dark) R.color.editor_dark_matte else R.color.editor_light_matte)

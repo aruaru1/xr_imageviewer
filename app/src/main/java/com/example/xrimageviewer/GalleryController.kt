@@ -256,7 +256,7 @@ internal class GalleryController(
 
     private fun chooseInterval() {
         val durations = listOf(3, 5, 10, 20, 30)
-        AlertDialog.Builder(activity).setTitle("사진 표시 시간")
+        activity.alertBuilder().setTitle("사진 표시 시간")
             .setSingleChoiceItems(durations.map { "$it 초" }.toTypedArray(), durations.indexOf(slideSeconds)) { dialog, index ->
                 slideSeconds = durations[index]
                 settings.edit().putInt("interval", slideSeconds).apply()
@@ -363,7 +363,7 @@ internal class GalleryController(
             2 -> items.sortedWith(compareByDescending<GalleryEntry> { it.modified }.thenBy { it.name.lowercase() })
             else -> items.sortedBy { it.name.lowercase() }
         }
-        val dialogBuilder = AlertDialog.Builder(activity).setTitle(title).setPositiveButton("닫기", null)
+        val dialogBuilder = activity.alertBuilder().setTitle(title).setPositiveButton("닫기", null)
         val list = GridView(activity).apply {
             numColumns = GridView.AUTO_FIT
             columnWidth = activity.dp(132)
@@ -471,7 +471,7 @@ internal class GalleryController(
         }
         sortButton?.setOnClickListener {
             val names = arrayOf("이름 오름차순", "이름 내림차순", "최근 수정순")
-            AlertDialog.Builder(activity).setTitle("정렬")
+            activity.alertBuilder().setTitle("정렬")
                 .setSingleChoiceItems(names, sort) { orderDialog, order ->
                     sort = order
                     settings.edit().putInt("sort", sort).apply()

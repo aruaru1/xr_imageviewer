@@ -1,12 +1,25 @@
 package com.example.xrimageviewer
 
-/** App-wide theme. Light/dark/system style the SBS editor; GLASS styles the whole app. */
+/**
+ * App-wide theme: Light, Dark or Glass for every screen. SYSTEM is never offered; it stands for "no
+ * choice yet" (first run, or a value saved by older versions) and follows the system's dark setting.
+ */
 internal enum class AppTheme(val title: String) {
     SYSTEM("시스템"), LIGHT("라이트"), DARK("다크"), GLASS("글래스");
 
     companion object {
         const val KEY = "pair_theme"
+
+        /** The three themes people can pick, in picker order. */
+        val choices = listOf(LIGHT, DARK, GLASS)
+
         fun parse(stored: String?): AppTheme = entries.firstOrNull { it.name == stored } ?: SYSTEM
+
+        /** The theme to draw with: the saved pick, or light/dark from the system when there is none. */
+        fun resolve(stored: String?, systemNight: Boolean): AppTheme = when (val saved = parse(stored)) {
+            SYSTEM -> if (systemNight) DARK else LIGHT
+            else -> saved
+        }
     }
 }
 

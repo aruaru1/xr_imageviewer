@@ -16,6 +16,21 @@
     <color name="viewer_accent_fill">#2E5E9BFF</color>
     <color name="viewer_scrim">#99000000</color>
 
+    <!-- Viewer · Light: the same structure on a pale field with dark ink -->
+    <color name="light_background">#FFF2F3F6</color>
+    <color name="light_surface">#FFFFFFFF</color>
+    <color name="light_elevated">#FFFFFFFF</color>
+    <color name="light_chrome">#F0FFFFFF</color>
+    <color name="light_fill">#120B1220</color>
+    <color name="light_separator">#1F0B1220</color>
+    <color name="light_label">#FF14181F</color>
+    <color name="light_label_secondary">#FF59626F</color>
+    <color name="light_label_tertiary">#FF8D95A1</color>
+    <color name="light_accent">#FF1F6FEB</color>
+    <color name="light_on_accent">#FFFFFFFF</color>
+    <color name="light_accent_fill">#1F1F6FEB</color>
+    <color name="light_scrim">#E6F2F3F6</color>
+
     <!-- SBS editor · Spatial Daylight, light -->
     <color name="editor_light_panel">#FFECEEF0</color>
     <color name="editor_light_dock">#FFE1E5E9</color>

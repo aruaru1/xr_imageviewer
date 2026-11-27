@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -26,6 +27,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts as Contracts
@@ -75,8 +77,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var mode: Spinner
     private lateinit var projection: Spinner
     private lateinit var videoOptions: Button
-    private lateinit var size: Button
-    private lateinit var recenter: Button
     private lateinit var gallery: GalleryController
 
     private var media: ViewerMedia? = null
@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
     private val pairPhoto = registerForActivityResult(Contracts.PickVisualMedia()) { it?.let { editor?.load(it) } }
     private val pairFile = registerForActivityResult(Contracts.OpenDocument()) { it?.let { editor?.load(it) } }
     private val export = registerForActivityResult(Contracts.CreateDocument("image/jpeg")) { it?.let { editor?.write(it) } }
-    private val googlePhotos = GooglePhotosPicker(this)
+    private val googlePhotos = GooglePhotosPicker(this, ::editorDialogContext)
 
     private val subtitle = registerForActivityResult(Contracts.OpenDocument()) { uri ->
         val video = player
@@ -204,15 +204,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         swap = action("눈 순서 전환") { reversed = !reversed; showOutput() }
-        size = action("공간 화면 크기") { sizeIndex = (sizeIndex + 1) % sizes.size; showOutput() }
-        recenter = action("중심 맞추기") {
-            if (projectionMode == Projection.FLAT) { sizeIndex = 1; showOutput() }
-            else {
-                val center = viewerPose()
-                panoramaPose = center
-                output.recenter(center)
-            }
-        }
         videoOptions = action("재생 옵션") { showVideoOptions() }
         settingsControls = column().apply {
             setPadding(dp(20), dp(8), dp(20), dp(12))
@@ -221,8 +212,6 @@ class MainActivity : ComponentActivity() {
             addView(label("투영", 14))
             addView(projection, LinearLayout.LayoutParams(-1, -2))
             addView(swap)
-            addView(size)
-            addView(recenter)
             addView(videoOptions)
             addView(action("즐겨찾기 전환") { gallery.favorite() })
             addView(action("라이선스") { showLicenses() })
@@ -298,6 +287,11 @@ class MainActivity : ComponentActivity() {
                     showOutput()
                 }
             }
+            ViewerAction.SIZE_SMALL -> resizeSpace(0)
+            ViewerAction.SIZE_DEFAULT -> resizeSpace(1)
+            ViewerAction.SIZE_LARGE -> resizeSpace(2)
+            ViewerAction.RECENTER -> recenterSpace()
+            ViewerAction.SWAP_EYES -> { reversed = !reversed; showOutput() }
             ViewerAction.PLAY -> player?.let {
                 when {
                     it.playbackState == Player.STATE_ENDED -> { it.seekToDefaultPosition(); it.play() }
@@ -305,6 +299,19 @@ class MainActivity : ComponentActivity() {
                     else -> it.play()
                 }
             }
+        }
+    }
+
+    private fun resizeSpace(index: Int) {
+        if (sizeIndex != index) { sizeIndex = index; showOutput() }
+    }
+
+    private fun recenterSpace() {
+        if (projectionMode == Projection.FLAT) { sizeIndex = 1; showOutput() }
+        else {
+            val center = viewerPose()
+            panoramaPose = center
+            output.recenter(center)
         }
     }
 
@@ -400,7 +407,7 @@ class MainActivity : ComponentActivity() {
         }
         val dialog = editorDialog
         if (dialog == null) gallery.adoptShared(items)
-        else AlertDialog.Builder(this).setTitle("공유된 미디어 열기")
+        else AlertDialog.Builder(editorDialogContext()).setTitle("공유된 미디어 열기")
             .setMessage("공유 미디어를 열면 현재 SBS 편집이 닫힙니다.")
             .setNegativeButton("편집 계속", null)
             .setPositiveButton("열기") { _, _ ->
@@ -612,12 +619,11 @@ class MainActivity : ComponentActivity() {
             mode.selectedItemPosition == 0 && projection.selectedItemPosition == 0)
             "자동 · " else ""
         chrome.show(current?.title, video != null, scene != null, wantsSpatial, inSpace,
-            detection + formatLabel + projectionLabel, editingPair = pairPreviewDialog != null)
+            detection + formatLabel + projectionLabel, editingPair = pairPreviewDialog != null,
+            navigation = gallery.navigation(),
+            spaceControls = spaceControls(inSpace, projectionMode, current is ViewerMedia.Photo, layout, reversed, sizeIndex))
         swap.visibility = if (current is ViewerMedia.Photo && layout != StereoLayout.MONO) View.VISIBLE else View.GONE
         swap.text = if (reversed) "눈 순서 복원" else "눈 순서 전환"
-        size.visibility = if (inSpace && projectionMode == Projection.FLAT) View.VISIBLE else View.GONE
-        size.text = listOf("공간 화면 · 작게", "공간 화면 · 기본", "공간 화면 · 크게")[sizeIndex]
-        recenter.visibility = if (inSpace) View.VISIBLE else View.GONE
         videoOptions.visibility = if (video != null) View.VISIBLE else View.GONE
         video?.let(::updateTransport)
     }
@@ -706,17 +712,20 @@ class MainActivity : ComponentActivity() {
         holds.enterEditor(player?.playWhenReady == true)
         player?.pause()
         gallery.holdForEditor()
-        val dialog = Dialog(this)
-        // A tap beside the panel must not discard loaded photos and adjustments; use ‹ or Back to close.
+        val dialog = ComponentDialog(this)
+        // A tap beside the panel must not discard loaded photos and adjustments; ‹ and Back ask first.
         dialog.setCanceledOnTouchOutside(false)
+        dialog.onBackPressedDispatcher.addCallback(dialog, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = closeEditor(dialog)
+        })
         val panel = PairEditor(this,
             choose = {
-                AlertDialog.Builder(this).setTitle("원본 사진 열기")
+                AlertDialog.Builder(editorDialogContext()).setTitle("원본 사진 열기")
                     .setItems(arrayOf("기기 사진 선택기", "파일 열기", "Google 계정에서 선택")) { _, index ->
                         when (index) {
                             0 -> pairPhoto.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageOnly))
                             1 -> pairFile.launch(arrayOf("image/*"))
-                            2 -> AlertDialog.Builder(this).setTitle("Google 포토에서 SBS 원본 가져오기")
+                            2 -> AlertDialog.Builder(editorDialogContext()).setTitle("Google 포토에서 SBS 원본 가져오기")
                                 .setMessage("XR Image Viewer는 선택한 사진 한 장만 받아 이 기기에서 SBS 편집에 사용합니다. " +
                                     "가져온 원본은 저장하거나 다른 서비스에 전송하지 않습니다. JPEG 저장을 누르면 합성본이 저장됩니다.")
                                 .setNegativeButton("취소", null)
@@ -747,7 +756,7 @@ class MainActivity : ComponentActivity() {
                 report(if (scene == null) "이 기기에서는 한쪽 눈의 이미지가 표시됩니다." else "")
                 if (!wantsSpatial && scene != null) handleViewerAction(ViewerAction.SPACE) else showOutput()
             },
-            dismiss = dialog::dismiss,
+            dismiss = { closeEditor(dialog) },
         )
         editor = panel
         editorDialog = dialog
@@ -765,6 +774,22 @@ class MainActivity : ComponentActivity() {
         dialog.show()
         chrome.root.visibility = View.INVISIBLE
         dialog.window?.setLayout(-1, -2)
+    }
+
+    private fun editorDialogContext(): Context = editor?.dialogContext() ?: this
+
+    /** Closes the SBS editor, asking first when photos or adjustments would be lost. */
+    private fun closeEditor(dialog: Dialog) {
+        val panel = editor
+        if (panel == null || !panel.needsCloseConfirmation) {
+            dialog.dismiss()
+            return
+        }
+        AlertDialog.Builder(panel.dialogContext()).setTitle("SBS 편집을 닫을까요?")
+            .setMessage("불러온 사진과 보정이 사라집니다. 결과를 남기려면 먼저 JPEG로 저장하세요.")
+            .setNegativeButton("계속 편집", null)
+            .setPositiveButton("닫기") { _, _ -> dialog.dismiss() }
+            .show()
     }
 
     private fun returnToPairEditor() {

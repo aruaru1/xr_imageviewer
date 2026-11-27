@@ -15,13 +15,20 @@ internal fun Context.column() = LinearLayout(this).apply { orientation = LinearL
 
 internal fun Context.row() = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
 
+/** A colour from the current theme, so the same widget reads on the dark viewer and themed dialogs. */
+internal fun Context.themeColor(attr: Int, fallback: Int = Color.WHITE): Int {
+    val values = obtainStyledAttributes(intArrayOf(attr))
+    return try { values.getColor(0, fallback) } finally { values.recycle() }
+}
+
 internal fun Context.label(text: String, size: Int) = TextView(this).apply {
     this.text = text
     textSize = size.toFloat()
-    setTextColor(Color.rgb(23, 32, 51))
+    setTextColor(themeColor(android.R.attr.textColorPrimary))
     setPadding(0, dp(8), 0, dp(8))
 }
 
+/** Secondary buttons match ViewerChrome's dark controls; the SBS editor restyles its own buttons. */
 internal fun Context.action(text: String, primary: Boolean = false, onClick: () -> Unit) =
     Button(this).apply {
         this.text = text
@@ -31,14 +38,15 @@ internal fun Context.action(text: String, primary: Boolean = false, onClick: () 
         minimumHeight = dp(48)
         setPadding(dp(10), 0, dp(10), 0)
         background = RippleDrawable(
-            ColorStateList.valueOf(Color.argb(38, 70, 110, 170)),
+            ColorStateList.valueOf(0x33FFFFFF),
             GradientDrawable().apply {
                 cornerRadius = dp(8).toFloat()
-                setColor(if (primary) Color.rgb(37, 99, 235) else Color.WHITE)
+                setColor(if (primary) Color.rgb(37, 99, 235) else Color.rgb(42, 50, 67))
+                if (!primary) setStroke(dp(1), 0x33FFFFFF)
             },
             null,
         )
-        setTextColor(if (primary) Color.WHITE else Color.rgb(23, 32, 51))
+        setTextColor(Color.WHITE)
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
             marginEnd = dp(6)
             topMargin = dp(6)

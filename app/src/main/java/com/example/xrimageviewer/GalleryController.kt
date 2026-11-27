@@ -198,6 +198,8 @@ internal class GalleryController(
 
     fun isSlideshowActive(): Boolean = slideshow
 
+    fun navigation(): Navigation = queueNavigation(position, queue.size)
+
     fun suspend() {
         active = false
         pauseSlideshow()
@@ -359,7 +361,7 @@ internal class GalleryController(
                     setPadding(activity.dp(4), activity.dp(4), activity.dp(4), activity.dp(4))
                     addView(ImageView(activity).apply {
                         scaleType = ImageView.ScaleType.CENTER_CROP
-                        setBackgroundColor(Color.rgb(238, 243, 247))
+                        setBackgroundColor(Color.argb(28, 255, 255, 255))
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     }, -1, activity.dp(88))
                     addView(activity.label("", 14).apply {
@@ -379,7 +381,7 @@ internal class GalleryController(
                 val entry = entries.getOrNull(index - folders.size)
                 label.text = entry?.name ?: folders[index].first
                 val current = entry != null && queue.getOrNull(position)?.uri == entry.uri
-                row.setBackgroundColor(if (current) Color.rgb(227, 246, 246) else Color.TRANSPARENT)
+                row.setBackgroundColor(if (current) Color.argb(64, 23, 162, 164) else Color.TRANSPARENT)
                 info.text = if (entry == null) "폴더" else {
                     val hint = MediaPresentation.fromFilename(entry.name)
                     val format = when {

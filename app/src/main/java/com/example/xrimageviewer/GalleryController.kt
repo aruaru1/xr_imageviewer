@@ -65,6 +65,8 @@ internal class GalleryController(
     private var listing: Job? = null
     private var slideshow = false
     private var active = false
+    private var editing = false
+    private val running get() = active && !editing
     private var readyUri: Uri? = null
     private var slideSeconds = settings.getInt("interval", 5)
     private var sort = settings.getInt("sort", 0)
@@ -92,7 +94,7 @@ internal class GalleryController(
         if (uri != null) {
             music.select(uri)
             report("슬라이드쇼 배경 음악을 선택했습니다.")
-            if (slideshow && readyUri != null && active) music.play()
+            if (slideshow && readyUri != null && running) music.play()
         }
     }
 
@@ -187,7 +189,7 @@ internal class GalleryController(
     }
 
     fun videoEnded(uri: Uri?) {
-        if (active && slideshow && uri != null && uri == queue.getOrNull(position)?.uri) advance()
+        if (running && slideshow && uri != null && uri == queue.getOrNull(position)?.uri) advance()
     }
 
     fun mediaFailed(uri: Uri?) {
@@ -198,14 +200,29 @@ internal class GalleryController(
 
     fun suspend() {
         active = false
-        timer?.cancel()
-        timer = null
-        music.pause()
+        pauseSlideshow()
     }
 
     fun resume() {
         active = true
         startTimer()
+    }
+
+    /** Pauses the slideshow timer and music while the SBS pair editor is open. */
+    fun holdForEditor() {
+        editing = true
+        pauseSlideshow()
+    }
+
+    fun releaseEditor() {
+        editing = false
+        startTimer()
+    }
+
+    private fun pauseSlideshow() {
+        timer?.cancel()
+        timer = null
+        music.pause()
     }
 
     fun close() {
@@ -256,7 +273,7 @@ internal class GalleryController(
 
     private fun startTimer() {
         timer?.cancel()
-        if (!slideshow || !active || readyUri == null) return
+        if (!slideshow || !running || readyUri == null) return
         music.play()
         timer = activity.lifecycleScope.launch {
             delay(slideSeconds * 1_000L)

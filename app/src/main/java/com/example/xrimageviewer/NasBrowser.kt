@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.text.InputType
-import android.widget.EditText
 import android.view.View
 import android.webkit.MimeTypeMap
 import java.util.Locale
@@ -34,36 +33,38 @@ internal class NasBrowser(
             browse(server)
             return
         }
-        val fields = activity.column().apply { setPadding(activity.dp(20), 0, activity.dp(20), 0) }
-        val endpoint = EditText(activity).apply {
-            hint = "https://…/photos/"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        }
-        val username = EditText(activity).apply { hint = "사용자 이름"; isSingleLine = true }
-        val password = EditText(activity).apply {
-            hint = "비밀번호"
+        val palette = (activity as? SheetHost)?.sheetPalette ?: Palette.viewer(activity)
+        val endpoint = activity.sheetField(palette, "https://…/photos/",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        val username = activity.sheetField(palette, "사용자 이름", InputType.TYPE_CLASS_TEXT)
+        val password = activity.sheetField(palette, "비밀번호",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
             isSaveEnabled = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        fields.addView(endpoint)
-        fields.addView(username)
-        fields.addView(password)
-        AlertDialog.Builder(activity).setTitle("NAS · HTTPS WebDAV")
-            .setView(fields).setNegativeButton("취소", null)
-            .setPositiveButton("연결") { _, _ ->
-                val next = try {
-                    WebDav.connect(endpoint.text.toString(), username.text.toString(), password.text.toString())
-                } catch (_: IllegalArgumentException) {
-                    report("올바른 HTTPS WebDAV 주소와 사용자 이름을 입력하세요.")
-                    return@setPositiveButton
-                }
-                password.text.clear()
-                connection = next
-                folders.clear()
-                folders.add(next.root)
-                browse(next)
-            }.show()
+        val fields = activity.column().apply {
+            addView(endpoint)
+            addView(username)
+            addView(password)
+        }
+        Sheet.show(activity, palette, "NAS · HTTPS WebDAV", content = fields,
+            onDismiss = { password.text.clear() },
+            actions = listOf(
+                SheetAction("취소"),
+                SheetAction("연결", Emphasis.PRIMARY, closes = false) { sheet ->
+                    val next = try {
+                        WebDav.connect(endpoint.text.toString(), username.text.toString(), password.text.toString())
+                    } catch (_: IllegalArgumentException) {
+                        endpoint.error = "올바른 HTTPS WebDAV 주소와 사용자 이름을 입력하세요."
+                        return@SheetAction
+                    }
+                    sheet.dismiss()
+                    connection = next
+                    folders.clear()
+                    folders.add(next.root)
+                    browse(next)
+                },
+            ))
     }
 
     private fun browse(server: WebDav) {

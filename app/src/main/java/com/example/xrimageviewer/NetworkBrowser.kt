@@ -7,7 +7,6 @@ import android.net.Uri
 import android.text.InputType
 import android.view.View
 import android.webkit.MimeTypeMap
-import android.widget.EditText
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.datasource.DataSource
 import com.example.stereoviewer.StereoImages
@@ -43,14 +42,12 @@ internal class NetworkBrowser(
     }
 
     private fun connect(smb: Boolean) {
-        val fields = activity.column().apply { setPadding(activity.dp(20), 0, activity.dp(20), 0) }
+        val palette = (activity as? SheetHost)?.sheetPalette ?: Palette.viewer(activity)
+        val fields = activity.column()
         fun field(label: String, variation: Int = InputType.TYPE_TEXT_VARIATION_NORMAL) =
-            EditText(activity).apply {
-                hint = label
-                isSingleLine = true
+            activity.sheetField(palette, label, InputType.TYPE_CLASS_TEXT or variation).apply {
                 isSaveEnabled = false
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-                inputType = InputType.TYPE_CLASS_TEXT or variation
                 fields.addView(this)
             }
         val endpoint = field(
@@ -61,12 +58,11 @@ internal class NetworkBrowser(
         val username = if (smb) field("사용자 이름") else null
         val domain = if (smb) field("도메인 (선택)") else null
         val password = if (smb) field("비밀번호", InputType.TYPE_TEXT_VARIATION_PASSWORD) else null
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle(if (smb) "NAS · SMB 2 / 3" else "NAS · DLNA")
-            .setMessage(if (smb) "서명된 연결을 사용합니다." else "서버의 사설 IP와 장치 설명 XML 주소를 입력하세요. HTTP 연결은 암호화되지 않습니다.")
-            .setView(fields).setNegativeButton("취소", null).setPositiveButton("연결", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        Sheet.show(activity, palette, if (smb) "NAS · SMB 2 / 3" else "NAS · DLNA",
+            message = if (smb) "서명된 연결을 사용합니다." else "서버의 사설 IP와 장치 설명 XML 주소를 입력하세요. HTTP 연결은 암호화되지 않습니다.",
+            content = fields,
+            onDismiss = { password?.text?.clear() },
+            actions = listOf(SheetAction("취소"), SheetAction("연결", Emphasis.PRIMARY, closes = false) { dialog ->
                 val connection = try {
                     if (share != null && username != null && domain != null && password != null) {
                         val secret = CharArray(password.length()) { password.text[it] }
@@ -83,17 +79,14 @@ internal class NetworkBrowser(
                     }
                 } catch (error: IllegalArgumentException) {
                     endpoint.error = error.message
-                    return@setOnClickListener
+                    return@SheetAction
                 }
                 server = connection
                 folders.clear()
                 folders.add(NetworkEntry(connection.rootId, connection.label, true))
                 dialog.dismiss()
                 browse(connection)
-            }
-        }
-        dialog.setOnDismissListener { password?.text?.clear() }
-        dialog.show()
+            }))
     }
 
     private fun browse(connection: NetworkShare) {

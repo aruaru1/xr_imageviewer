@@ -154,6 +154,7 @@ internal fun Context.capsule(
     minimumWidth = height
     setPadding(dp(18), 0, dp(18), 0)
     applyCapsule(palette, emphasis, iconId)
+    pressMorph()
     setOnClickListener { onClick() }
 }
 
@@ -204,6 +205,7 @@ internal fun Context.iconButton(iconId: Int, description: String, palette: Palet
         val size = px(R.dimen.control_height)
         minimumWidth = size
         minimumHeight = size
+        pressMorph()
         setOnClickListener { onClick() }
     }
 
@@ -288,6 +290,42 @@ internal data class SheetItem(
 
 internal data class SheetSection(val header: String?, val items: List<SheetItem>)
 
+/** A button along the bottom of a sheet. With `closes = false` the action decides (for form checks). */
+internal data class SheetAction(
+    val label: String,
+    val emphasis: Emphasis = Emphasis.PLAIN,
+    val closes: Boolean = true,
+    val onClick: (Dialog) -> Unit = {},
+)
+
+/** A text field styled for sheets (rounded fill, theme colours). */
+internal fun Context.sheetField(palette: Palette, hint: String, inputType: Int) = android.widget.EditText(this).apply {
+    this.hint = hint
+    this.inputType = inputType
+    isSingleLine = true
+    setTextColor(palette.label)
+    setHintTextColor(palette.tertiary)
+    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.text_body))
+    background = roundRect(palette.fill, dp(14).toFloat())
+    setPadding(dp(16), dp(14), dp(16), dp(14))
+    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+}
+
+/** Buttons shrink a little while pressed, then spring back. */
+internal fun View.pressMorph() {
+    stateListAnimator = android.animation.StateListAnimator().apply {
+        fun to(scale: Float, duration: Long) = android.animation.AnimatorSet().apply {
+            playTogether(
+                android.animation.ObjectAnimator.ofFloat(this@pressMorph, View.SCALE_X, scale),
+                android.animation.ObjectAnimator.ofFloat(this@pressMorph, View.SCALE_Y, scale),
+            )
+            this.duration = duration
+        }
+        addState(intArrayOf(android.R.attr.state_pressed), to(0.96f, 90))
+        addState(intArrayOf(), to(1f, 160))
+    }
+}
+
 /**
  * A floating bottom sheet with a title, grouped rows and optional custom content. Rows close the sheet
  * before running their action, like an action sheet.
@@ -301,6 +339,8 @@ internal object Sheet {
         content: View? = null,
         onDismiss: (() -> Unit)? = null,
         backdrop: Backdrop? = null,
+        message: String? = null,
+        actions: List<SheetAction> = emptyList(),
     ): Dialog {
         val dialog = Dialog(context)
         val body = context.column().apply {
@@ -322,6 +362,12 @@ internal object Sheet {
             }, LinearLayout.LayoutParams(context.dp(36), context.dp(36)))
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = context.dp(8) })
 
+        message?.let {
+            body.addView(context.text(it, R.dimen.text_body, palette.secondary).apply {
+                setLineSpacing(context.dp(2).toFloat(), 1f)
+                setPadding(context.dp(4), 0, context.dp(4), context.dp(8))
+            })
+        }
         content?.let { body.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         sections.forEach { section ->
             section.header?.let {
@@ -338,9 +384,19 @@ internal object Sheet {
             body.addView(group, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(if (section.header == null) 8 else 0) })
         }
 
+        if (actions.isNotEmpty()) body.addView(context.row().apply {
+            actions.forEachIndexed { index, action ->
+                addView(context.capsule(action.label, palette, action.emphasis) {
+                    if (action.closes) dialog.dismiss()
+                    action.onClick(dialog)
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = context.dp(10) })
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(16) })
+
         val card = FrameLayout(context).apply {
             val radius = context.px(R.dimen.radius_sheet).toFloat()
-            background = if (palette.glass) GlassDrawable(this, backdrop ?: (context as? SheetHost)?.sheetBackdrop, radius, palette.elevated)
+            background = if (palette.glass) GlassDrawable(this, backdrop ?: (context as? SheetHost)?.sheetBackdrop, radius,
+                GlassStyle.SHEET)
                 else context.roundRect(palette.surface, radius)
             clipToOutline = true
             addView(ScrollView(context).apply {
@@ -359,6 +415,8 @@ internal object Sheet {
             setWindowAnimations(android.R.style.Animation_InputMethod)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(if (palette.glass) 0.15f else 0.45f)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
         }
         // Long sheets scroll inside 85% of the window height.
         card.post {

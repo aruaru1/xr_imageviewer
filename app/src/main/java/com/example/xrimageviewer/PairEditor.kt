@@ -1,6 +1,5 @@
 package com.example.xrimageviewer
 
-import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -216,15 +215,15 @@ internal class PairEditor(
         get() = needsDiscardConfirmation(slots.count { it != null }, exported != null)
 
     private fun chooseTheme() {
-        AlertDialog.Builder(dialogContext())
-            .setTitle("테마")
-            .setSingleChoiceItems(AppTheme.entries.map { it.title }.toTypedArray(), theme.ordinal) { dialog, index ->
-                theme = AppTheme.entries[index]
-                preferences.edit().putString(AppTheme.KEY, theme.name).apply()
-                applyTheme()
-                themeChanged(theme)
-                dialog.dismiss()
-            }.setNegativeButton("닫기", null).show()
+        Sheet.show(activity, palette, "테마", listOf(SheetSection("라이트·다크·시스템은 이 편집기에, 글래스는 앱 전체에 적용됩니다.",
+            AppTheme.entries.map { option ->
+                SheetItem(option.title, R.drawable.ic_palette, trailing = if (option == theme) "사용 중" else null) {
+                    theme = option
+                    preferences.edit().putString(AppTheme.KEY, theme.name).apply()
+                    applyTheme()
+                    themeChanged(theme)
+                }
+            })))
     }
 
     fun applyTheme() {
@@ -234,8 +233,8 @@ internal class PairEditor(
         val matte = activity.getColor(if (dark) R.color.editor_dark_matte else R.color.editor_light_matte)
         if (isGlass()) {
             refreshBackdrop()
-            card.background = GlassDrawable(card, backdrop, activity.dp(28).toFloat(), colors.surface)
-            dock.background = GlassDrawable(dock, backdrop, activity.dp(26).toFloat(), colors.surface)
+            card.background = GlassDrawable(card, backdrop, activity.dp(28).toFloat(), GlassStyle.PANEL)
+            dock.background = GlassDrawable(dock, backdrop, activity.dp(26).toFloat(), GlassStyle.PANEL)
             preview.background = rounded(0x1FFFFFFF, 0, 20)
         } else {
             background = null

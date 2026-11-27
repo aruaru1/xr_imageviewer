@@ -36,9 +36,10 @@ internal class NetworkBrowser(
             browse(connected)
             return
         }
-        AlertDialog.Builder(activity).setTitle("NAS 연결")
-            .setItems(arrayOf("SMB 2 / 3", "DLNA · 수동 주소")) { _, index -> connect(index == 0) }
-            .setNegativeButton("닫기", null).show()
+        Sheet.show(activity, Palette.viewer(activity), "NAS 연결", listOf(SheetSection(null, listOf(
+            SheetItem("SMB 2 / 3", R.drawable.ic_lan, "서명된 연결로 공유 폴더 읽기", opensMore = true) { connect(true) },
+            SheetItem("DLNA · 수동 주소", R.drawable.ic_dns, "미디어 서버의 장치 설명 주소", opensMore = true) { connect(false) },
+        ))))
     }
 
     private fun connect(smb: Boolean) {

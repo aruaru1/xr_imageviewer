@@ -1,18 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The viewer shell is dark (ViewerChrome); dialogs opened over it use the same palette. -->
+    <!-- The viewer shell is dark and content-first; dialogs over it share its palette. -->
     <style name="Theme.XrImageViewer" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorPrimary">#172033</item>
-        <item name="android:colorPrimaryDark">#111827</item>
-        <item name="android:colorAccent">#7DD3D5</item>
-        <item name="android:colorBackground">#172033</item>
+        <item name="android:colorPrimary">@color/viewer_background</item>
+        <item name="android:colorPrimaryDark">@color/viewer_background</item>
+        <item name="android:colorAccent">@color/viewer_accent</item>
+        <item name="android:colorBackground">@color/viewer_background</item>
+        <item name="android:textColorPrimary">@color/viewer_label</item>
+        <item name="android:textColorSecondary">@color/viewer_label_secondary</item>
+        <item name="android:statusBarColor">@color/viewer_background</item>
+        <item name="android:navigationBarColor">@color/viewer_background</item>
         <item name="android:alertDialogTheme">@style/Theme.XrImageViewer.Dialog</item>
     </style>
 
     <style name="Theme.XrImageViewer.Dialog" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:colorBackground">#1F2A3D</item>
-        <item name="android:colorAccent">#7DD3D5</item>
-        <item name="android:textColorPrimary">#FFFFFF</item>
-        <item name="android:textColorSecondary">#CBD5E1</item>
+        <item name="android:windowBackground">@drawable/dialog_viewer</item>
+        <item name="android:colorBackground">@color/viewer_elevated</item>
+        <item name="android:colorAccent">@color/viewer_accent</item>
+        <item name="android:textColorPrimary">@color/viewer_label</item>
+        <item name="android:textColorSecondary">@color/viewer_label_secondary</item>
+    </style>
+
+    <!-- Dialogs opened from the SBS editor follow its Spatial Daylight palette. -->
+    <style name="Theme.XrImageViewer.Dialog.EditorLight" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_editor_light</item>
+        <!-- AlertDialog.Builder resolves this attribute from the wrapped context. -->
+        <item name="android:alertDialogTheme">@style/Theme.XrImageViewer.Dialog.EditorLight</item>
+        <item name="android:colorBackground">@color/editor_light_panel</item>
+        <item name="android:colorAccent">@color/editor_light_focus</item>
+        <item name="android:textColorPrimary">@color/editor_light_label</item>
+        <item name="android:textColorSecondary">@color/editor_light_label_secondary</item>
+    </style>
+
+    <style name="Theme.XrImageViewer.Dialog.EditorDark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_editor_dark</item>
+        <item name="android:alertDialogTheme">@style/Theme.XrImageViewer.Dialog.EditorDark</item>
+        <item name="android:colorBackground">@color/editor_dark_panel</item>
+        <item name="android:colorAccent">@color/editor_dark_focus</item>
+        <item name="android:textColorPrimary">@color/editor_dark_label</item>
+        <item name="android:textColorSecondary">@color/editor_dark_label_secondary</item>
     </style>
 </resources>

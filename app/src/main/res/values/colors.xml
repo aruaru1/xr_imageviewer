@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Design tokens. One accent per palette; everything else is neutral and steps by elevation. -->
+<resources>
+    <!-- Viewer (always dark: content-first, like a darkroom) -->
+    <color name="viewer_background">#FF0B0E13</color>
+    <color name="viewer_surface">#FF141920</color>
+    <color name="viewer_elevated">#FF1C222B</color>
+    <color name="viewer_glass">#E0181D25</color>
+    <color name="viewer_fill">#1AFFFFFF</color>
+    <color name="viewer_separator">#1FFFFFFF</color>
+    <color name="viewer_label">#FFF3F5F8</color>
+    <color name="viewer_label_secondary">#FFA3ABB7</color>
+    <color name="viewer_label_tertiary">#FF6C7480</color>
+    <color name="viewer_accent">#FF5E9BFF</color>
+    <color name="viewer_on_accent">#FFFFFFFF</color>
+    <color name="viewer_accent_fill">#2E5E9BFF</color>
+    <color name="viewer_scrim">#99000000</color>
+
+    <!-- SBS editor · Spatial Daylight, light -->
+    <color name="editor_light_panel">#FFECEEF0</color>
+    <color name="editor_light_dock">#FFE1E5E9</color>
+    <color name="editor_light_label">#FF14181F</color>
+    <color name="editor_light_label_secondary">#FF505966</color>
+    <color name="editor_light_fill">#FFF6F7F9</color>
+    <color name="editor_light_separator">#FFCDD2D9</color>
+    <color name="editor_light_matte">#FFA2ABB3</color>
+    <color name="editor_light_primary">#FF202632</color>
+    <color name="editor_light_on_primary">#FFFFFFFF</color>
+    <color name="editor_light_focus">#FF2C5776</color>
+    <color name="editor_light_accent_fill">#1F2C5776</color>
+
+    <!-- SBS editor · Spatial Daylight, dark -->
+    <color name="editor_dark_panel">#FF20262E</color>
+    <color name="editor_dark_dock">#FF262D36</color>
+    <color name="editor_dark_label">#FFEDF1F4</color>
+    <color name="editor_dark_label_secondary">#FFB6C0CD</color>
+    <color name="editor_dark_fill">#FF2E3640</color>
+    <color name="editor_dark_separator">#FF3C4652</color>
+    <color name="editor_dark_matte">#FF49545E</color>
+    <color name="editor_dark_primary">#FFA9CBE0</color>
+    <color name="editor_dark_on_primary">#FF152632</color>
+    <color name="editor_dark_focus">#FFA9CBE0</color>
+    <color name="editor_dark_accent_fill">#33A9CBE0</color>
+</resources>

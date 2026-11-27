@@ -20,12 +20,8 @@ import android.os.Bundle
 import android.os.Process
 import android.provider.MediaStore
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
@@ -73,11 +69,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var chrome: ViewerChrome
     private lateinit var output: ViewerOutput
     private lateinit var settingsControls: LinearLayout
-    private lateinit var swap: Button
-    private lateinit var mode: Spinner
-    private lateinit var projection: Spinner
-    private lateinit var videoOptions: Button
+    private lateinit var mode: Segmented
+    private lateinit var projection: Segmented
     private lateinit var gallery: GalleryController
+    private val viewerPalette by lazy { Palette.viewer(this) }
 
     private var media: ViewerMedia? = null
     private val player get() = (media as? ViewerMedia.Video)?.player
@@ -187,34 +182,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
-        // Spinners report their first selection when the settings dialog is first laid out; only a real
-        // change of position is a user choice.
-        mode = choice("눈 배치", listOf("자동 배치", "2D", "SBS Full", "SBS Half", "상하 Full", "상하 Half")) { index ->
+        // Only a real change of position is a user choice.
+        mode = Segmented(this, viewerPalette, listOf("자동", "2D", "SBS", "SBS 반폭", "상하", "상하 반폭"), "눈 배치") { index ->
             if (index != modeIndex) {
                 modeIndex = index
                 val next = if (index == 0) automaticLayout else StereoLayout.entries[index - 1]
                 if (layout != next) { layout = next; showOutput() }
             }
         }
-        projection = choice("투영", listOf("자동 투영", "평면", "VR180", "VR360")) { index ->
+        projection = Segmented(this, viewerPalette, listOf("자동", "평면", "VR180", "VR360"), "투영") { index ->
             if (index != projectionIndex) {
                 projectionIndex = index
                 val next = if (index == 0) automaticProjection else Projection.entries[index - 1]
                 if (projectionMode != next) { projectionMode = next; showOutput() }
             }
         }
-        swap = action("눈 순서 전환") { reversed = !reversed; showOutput() }
-        videoOptions = action("재생 옵션") { showVideoOptions() }
         settingsControls = column().apply {
-            setPadding(dp(20), dp(8), dp(20), dp(12))
-            addView(label("눈 배치", 14))
-            addView(mode, LinearLayout.LayoutParams(-1, -2))
-            addView(label("투영", 14))
-            addView(projection, LinearLayout.LayoutParams(-1, -2))
-            addView(swap)
-            addView(videoOptions)
-            addView(action("즐겨찾기 전환") { gallery.favorite() })
-            addView(action("라이선스") { showLicenses() })
+            addView(sheetGroup(viewerPalette, "눈 배치", mode))
+            addView(sheetGroup(viewerPalette, "투영", projection))
         }
         showOutput()
         if (packageManager.hasSystemFeature("android.software.xr.api.spatial") ||
@@ -249,15 +234,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun choice(label: String, choices: List<String>, onChange: (Int) -> Unit) = Spinner(this).apply {
-        adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices)
-        contentDescription = label
-        minimumHeight = dp(48)
-        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = onChange(position)
-        }
-    }
 
     private fun handleViewerAction(action: ViewerAction) {
         when (action) {
@@ -324,30 +300,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showSources() {
-        AlertDialog.Builder(this).setTitle("미디어 열기")
-            .setItems(arrayOf("기기 사진 선택기", "Google 포토", "파일·디스크", "갤러리·폴더", "WebDAV", "SMB·DLNA", "SBS 사진 만들기", "라이선스")) { _, index ->
-                when (index) {
-                    0 -> photos.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
-                    1 -> showGooglePhotosSources()
-                    2 -> files.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
-                    3 -> gallery.show()
-                    4 -> nas.open()
-                    5 -> network.open()
-                    6 -> openEditor()
-                    7 -> showLicenses()
-                }
-            }.setNegativeButton("닫기", null).show()
+        Sheet.show(this, viewerPalette, "미디어 열기", listOf(
+            SheetSection("이 기기", listOf(
+                SheetItem("기기 사진 선택기", R.drawable.ic_photo_library, "사진과 영상") {
+                    photos.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
+                },
+                SheetItem("파일·디스크", R.drawable.ic_folder_open, "문서 공급자와 외부 저장소") {
+                    files.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
+                },
+                SheetItem("갤러리·폴더", R.drawable.ic_grid_view, "폴더 · 즐겨찾기 · 슬라이드쇼", opensMore = true) { gallery.show() },
+            )),
+            SheetSection("클라우드", listOf(
+                SheetItem("Google 포토", R.drawable.ic_cloud, "클라우드 미디어와 SBS 원본", opensMore = true) { showGooglePhotosSources() },
+            )),
+            SheetSection("NAS", listOf(
+                SheetItem("WebDAV", R.drawable.ic_dns, "HTTPS 주소로 연결", opensMore = true) { nas.open() },
+                SheetItem("SMB·DLNA", R.drawable.ic_lan, "공유 폴더 또는 미디어 서버", opensMore = true) { network.open() },
+            )),
+            SheetSection("만들기", listOf(
+                SheetItem("SBS 사진 만들기", R.drawable.ic_view_in_ar, "두 장의 사진으로 입체 사진") { openEditor() },
+            )),
+        ))
     }
 
     private fun showGooglePhotosSources() {
-        AlertDialog.Builder(this).setTitle("Google 포토")
-            .setItems(arrayOf("클라우드 미디어 설정", "Google 포토 앱 열기", "Google 포토 사진으로 SBS 만들기")) { _, index ->
-                when (index) {
-                    0 -> openCloudMediaSettings()
-                    1 -> openGooglePhotosApp()
-                    2 -> openEditor()
-                }
-            }.setNegativeButton("닫기", null).show()
+        Sheet.show(this, viewerPalette, "Google 포토", listOf(
+            SheetSection("감상", listOf(
+                SheetItem("클라우드 미디어 설정", R.drawable.ic_settings, "사진 선택기에 Google 포토 표시") { openCloudMediaSettings() },
+                SheetItem("Google 포토 앱 열기", R.drawable.ic_open_in_new, "앱에서 공유로 보내기") { openGooglePhotosApp() },
+            )),
+            SheetSection("만들기", listOf(
+                SheetItem("Google 포토 사진으로 SBS 만들기", R.drawable.ic_view_in_ar, "계정에서 한 장씩 선택") { openEditor() },
+            )),
+        ))
     }
 
     private fun openCloudMediaSettings() {
@@ -418,21 +403,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showViewingSettings() {
-        val scroll = ScrollView(this).apply { addView(settingsControls) }
-        AlertDialog.Builder(this).setTitle("보기 설정").setView(scroll)
-            .setPositiveButton("닫기", null)
-            .setOnDismissListener { scroll.removeView(settingsControls) }.show()
+        val current = media
+        val rows = buildList {
+            if (current is ViewerMedia.Photo && layout != StereoLayout.MONO) add(SheetItem(
+                if (reversed) "눈 순서 복원" else "눈 순서 전환", R.drawable.ic_swap_horiz, "왼쪽과 오른쪽 이미지를 바꿉니다",
+            ) { reversed = !reversed; showOutput() })
+            if (player != null) add(SheetItem("재생 옵션", R.drawable.ic_speed, "소리 · 반복 · 속도 · 자막", opensMore = true) {
+                showVideoOptions()
+            })
+            if (current != null) add(SheetItem("즐겨찾기 전환", R.drawable.ic_star) { gallery.favorite() })
+            add(SheetItem("오픈소스 및 라이선스", R.drawable.ic_description, opensMore = true) { showLicenses() })
+        }
+        Sheet.show(this, viewerPalette, "보기 설정", listOf(SheetSection("더 보기", rows)), content = settingsControls,
+            onDismiss = { (settingsControls.parent as? android.view.ViewGroup)?.removeView(settingsControls) })
     }
 
     private fun showLicenses() {
         val notices = assets.open("THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() }
-        val text = label(notices, 14).apply {
-            setPadding(dp(16), dp(8), dp(16), dp(16))
+        val text = text(notices, R.dimen.text_footnote, viewerPalette.secondary).apply {
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setLinkTextColor(viewerPalette.accent)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundRect(viewerPalette.fill, dp(16).toFloat())
             Linkify.addLinks(this, Linkify.WEB_URLS)
         }
-        AlertDialog.Builder(this).setTitle("오픈소스 및 라이선스")
-            .setView(ScrollView(this).apply { addView(text) })
-            .setPositiveButton("닫기", null).show()
+        Sheet.show(this, viewerPalette, "오픈소스 및 라이선스", content = text)
     }
 
     private fun createSpatialPresenter(projection: Projection): StereoPresenter {
@@ -622,9 +617,6 @@ class MainActivity : ComponentActivity() {
             detection + formatLabel + projectionLabel, editingPair = pairPreviewDialog != null,
             navigation = gallery.navigation(),
             spaceControls = spaceControls(inSpace, projectionMode, current is ViewerMedia.Photo, layout, reversed, sizeIndex))
-        swap.visibility = if (current is ViewerMedia.Photo && layout != StereoLayout.MONO) View.VISIBLE else View.GONE
-        swap.text = if (reversed) "눈 순서 복원" else "눈 순서 전환"
-        videoOptions.visibility = if (video != null) View.VISIBLE else View.GONE
         video?.let(::updateTransport)
     }
 
@@ -720,12 +712,14 @@ class MainActivity : ComponentActivity() {
         })
         val panel = PairEditor(this,
             choose = {
-                AlertDialog.Builder(editorDialogContext()).setTitle("원본 사진 열기")
-                    .setItems(arrayOf("기기 사진 선택기", "파일 열기", "Google 계정에서 선택")) { _, index ->
-                        when (index) {
-                            0 -> pairPhoto.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageOnly))
-                            1 -> pairFile.launch(arrayOf("image/*"))
-                            2 -> AlertDialog.Builder(editorDialogContext()).setTitle("Google 포토에서 SBS 원본 가져오기")
+                val eyeName = if (editor?.selectedEye == 1) "오른쪽" else "왼쪽"
+                Sheet.show(this, editor?.palette ?: viewerPalette, "$eyeName 사진 열기", listOf(SheetSection(null, listOf(
+                    SheetItem("기기 사진 선택기", R.drawable.ic_photo_library) {
+                        pairPhoto.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageOnly))
+                    },
+                    SheetItem("파일 열기", R.drawable.ic_folder_open) { pairFile.launch(arrayOf("image/*")) },
+                    SheetItem("Google 계정에서 선택", R.drawable.ic_cloud, "Google 포토에서 한 장 가져오기", opensMore = true) {
+                            AlertDialog.Builder(editorDialogContext()).setTitle("Google 포토에서 SBS 원본 가져오기")
                                 .setMessage("XR Image Viewer는 선택한 사진 한 장만 받아 이 기기에서 SBS 편집에 사용합니다. " +
                                     "가져온 원본은 저장하거나 다른 서비스에 전송하지 않습니다. JPEG 저장을 누르면 합성본이 저장됩니다.")
                                 .setNegativeButton("취소", null)
@@ -736,8 +730,8 @@ class MainActivity : ComponentActivity() {
                                         if (editor === target) target.load(eye, read)
                                     }
                                 }.show()
-                        }
-                    }.show()
+                    },
+                ))))
             },
             save = { export.launch("stereo-sbs.jpg") },
             reopen = { uri ->

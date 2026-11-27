@@ -39,11 +39,15 @@ internal class PairEditor(
     reopen: (Uri) -> Unit,
     inspect: (Bitmap) -> Unit,
     dismiss: () -> Unit,
+    /** The shared app theme changed here; the viewer follows (for example into or out of glass). */
+    private val themeChanged: (AppTheme) -> Unit = {},
 ) : LinearLayout(activity) {
-    private enum class Theme(val title: String) { SYSTEM("시스템 설정"), LIGHT("라이트"), DARK("다크") }
-
     private val preferences = activity.getPreferences(0)
-    private var theme = Theme.entries.firstOrNull { it.name == preferences.getString("pair_theme", null) } ?: Theme.SYSTEM
+    private var theme = AppTheme.parse(preferences.getString(AppTheme.KEY, null))
+
+    /** What the editor's glass panels sample: a blurred copy of the photos being edited. */
+    val backdrop = Backdrop()
+    private val aurora by lazy { Backdrop.aurora() }
     private val slots = arrayOfNulls<Bitmap>(2)
     private var selected = 0
     val selectedEye get() = selected
@@ -195,7 +199,9 @@ internal class PairEditor(
         }
     }
 
-    private fun isDark() = theme == Theme.DARK || theme == Theme.SYSTEM &&
+    private fun isGlass() = theme == AppTheme.GLASS
+
+    private fun isDark() = theme == AppTheme.DARK || theme == AppTheme.GLASS || theme == AppTheme.SYSTEM &&
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
     /** Dialogs opened from the editor follow its light/dark/system choice instead of the dark viewer. */
@@ -203,7 +209,7 @@ internal class PairEditor(
         if (isDark()) R.style.Theme_XrImageViewer_Dialog_EditorDark else R.style.Theme_XrImageViewer_Dialog_EditorLight)
 
     /** The editor's current Spatial Daylight palette, for sheets opened from it. */
-    val palette: Palette get() = Palette.editor(activity, isDark())
+    val palette: Palette get() = if (isGlass()) Palette.glass(activity) else Palette.editor(activity, isDark())
 
     /** True when closing would throw away loaded photos or adjustments that are not in a saved JPEG. */
     val needsCloseConfirmation: Boolean
@@ -211,29 +217,40 @@ internal class PairEditor(
 
     private fun chooseTheme() {
         AlertDialog.Builder(dialogContext())
-            .setTitle("편집 화면 테마")
-            .setSingleChoiceItems(Theme.entries.map { it.title }.toTypedArray(), theme.ordinal) { dialog, index ->
-                theme = Theme.entries[index]
-                preferences.edit().putString("pair_theme", theme.name).apply()
+            .setTitle("테마")
+            .setSingleChoiceItems(AppTheme.entries.map { it.title }.toTypedArray(), theme.ordinal) { dialog, index ->
+                theme = AppTheme.entries[index]
+                preferences.edit().putString(AppTheme.KEY, theme.name).apply()
                 applyTheme()
+                themeChanged(theme)
                 dialog.dismiss()
             }.setNegativeButton("닫기", null).show()
     }
 
     fun applyTheme() {
+        theme = AppTheme.parse(preferences.getString(AppTheme.KEY, null))
         val colors = palette
         val dark = isDark()
         val matte = activity.getColor(if (dark) R.color.editor_dark_matte else R.color.editor_light_matte)
-        card.background = rounded(colors.surface, 0, 28)
-        dock.background = rounded(colors.background, colors.separator, 26)
-        preview.background = rounded(matte, 0, 20)
+        if (isGlass()) {
+            refreshBackdrop()
+            card.background = GlassDrawable(card, backdrop, activity.dp(28).toFloat(), colors.surface)
+            dock.background = GlassDrawable(dock, backdrop, activity.dp(26).toFloat(), colors.surface)
+            preview.background = rounded(0x1FFFFFFF, 0, 20)
+        } else {
+            background = null
+            backdrop.clear()
+            card.background = rounded(colors.surface, 0, 28)
+            dock.background = rounded(colors.background, colors.separator, 26)
+            preview.background = rounded(matte, 0, 20)
+        }
         title.setTextColor(colors.label)
         for (label in listOf(status, geometry) + fineNames) label.setTextColor(colors.secondary)
         for (label in listOf(xValue, yValue, rollValue, scaleValue)) label.setTextColor(colors.label)
         for (label in eyeLabels) {
             label.setTextColor(colors.label)
             label.textSize = 13f
-            label.background = activity.roundRect(colors.surface, 999f)
+            label.background = activity.roundRect(if (isGlass()) 0x8C0D131D.toInt() else colors.surface, 999f)
             label.setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))
         }
         for (slider in listOf(x, y, roll, scale)) {
@@ -259,6 +276,32 @@ internal class PairEditor(
             button.setPadding(activity.dp(if (iconOnly) 14 else 12), 0, activity.dp(if (iconOnly) 14 else 12), 0)
             if (iconOnly) button.compoundDrawablePadding = 0
         }
+    }
+
+    /**
+     * Glass only: a blurred, darkened copy of the current photos fills the editor behind its panels,
+     * so they have something to refract. Refreshed when the photos or the preview change.
+     */
+    private fun refreshBackdrop() {
+        if (!isGlass()) return
+        if (width == 0 || height == 0) {
+            post { refreshBackdrop() }
+            return
+        }
+        val picture = previewBitmap ?: slots[0] ?: slots[1]
+        if (picture != null) backdrop.ambient(this, picture) else backdrop.set(aurora, this)
+        background = backdrop.bitmap?.let { bitmap ->
+            androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(resources, bitmap).apply {
+                cornerRadius = activity.dp(32).toFloat()
+                setAntiAlias(true)
+                paint.isFilterBitmap = true
+            }
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (isGlass()) refreshBackdrop()
     }
 
     private fun rounded(fill: Int, stroke: Int, radius: Int, strokeWidth: Int = 1) = GradientDrawable().apply {
@@ -342,6 +385,7 @@ internal class PairEditor(
                     startAlignment()
                 } else {
                     preview.show(left, right)
+                    refreshBackdrop()
                     status.text = "반대쪽 원본 사진을 선택하세요."
                 }
             } catch (_: IOException) {
@@ -427,6 +471,7 @@ internal class PairEditor(
                 }
                 previewBitmap = result
                 preview.show(left, right, result)
+                refreshBackdrop()
                 geometry.visibility = View.GONE
             } catch (_: IOException) {
                 previewBitmap = null

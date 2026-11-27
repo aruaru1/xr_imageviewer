@@ -40,8 +40,20 @@ internal data class Palette(
     val accentFill: Int,
     val focus: Int,
     val dark: Boolean,
+    /** Surfaces use [GlassDrawable] over the current [Backdrop]; text stays light on the tinted glass. */
+    val glass: Boolean = false,
 ) {
     companion object {
+        fun glass(context: Context) = with(context) {
+            Palette(
+                Color.TRANSPARENT, getColor(R.color.glass_tint), getColor(R.color.glass_tint_strong),
+                getColor(R.color.glass_fill), getColor(R.color.glass_separator), getColor(R.color.glass_label),
+                getColor(R.color.glass_label_secondary), getColor(R.color.glass_label_tertiary),
+                getColor(R.color.glass_accent), getColor(R.color.glass_on_accent),
+                getColor(R.color.glass_accent_fill), getColor(R.color.glass_label), dark = true, glass = true,
+            )
+        }
+
         fun viewer(context: Context) = with(context) {
             Palette(
                 getColor(R.color.viewer_background), getColor(R.color.viewer_surface),
@@ -74,6 +86,12 @@ internal data class Palette(
 }
 
 internal enum class Emphasis { PRIMARY, TINTED, PLAIN }
+
+/** The activity that hosts sheets: the palette for the current theme and what glass sheets sample. */
+internal interface SheetHost {
+    val sheetPalette: Palette
+    val sheetBackdrop: Backdrop?
+}
 
 internal fun Context.px(dimen: Int): Int = resources.getDimensionPixelSize(dimen)
 
@@ -195,7 +213,7 @@ internal fun Context.iconButton(iconId: Int, description: String, palette: Palet
  */
 internal class Segmented(
     context: Context,
-    private val palette: Palette,
+    private var palette: Palette,
     options: List<String>,
     label: String,
     private val onSelect: (Int) -> Unit,
@@ -227,15 +245,26 @@ internal class Segmented(
         select(0)
     }
 
+    /** Re-colours the control for another theme, keeping the selection. */
+    fun setPalette(next: Palette) {
+        palette = next
+        background = context.roundRect(palette.fill, 999f)
+        select(selectedItemPosition)
+    }
+
     fun select(index: Int) {
         selectedItemPosition = index
         items.forEachIndexed { i, item ->
             val selected = i == index
             item.isSelected = selected
             item.setTextColor(if (selected) palette.label else palette.secondary)
-            val raised = if (palette.dark) palette.elevated.withAlpha(0xFF) else Color.WHITE
+            val raised = when {
+                palette.glass -> 0x40FFFFFF
+                palette.dark -> palette.elevated.withAlpha(0xFF)
+                else -> Color.WHITE
+            }
             item.background = if (selected) context.roundRect(
-                if (palette.dark) lighten(raised) else raised, 999f,
+                if (palette.dark && !palette.glass) lighten(raised) else raised, 999f,
             ) else context.capsuleBackground(palette.copy(fill = Color.TRANSPARENT), Emphasis.PLAIN)
         }
     }
@@ -271,6 +300,7 @@ internal object Sheet {
         sections: List<SheetSection> = emptyList(),
         content: View? = null,
         onDismiss: (() -> Unit)? = null,
+        backdrop: Backdrop? = null,
     ): Dialog {
         val dialog = Dialog(context)
         val body = context.column().apply {
@@ -309,7 +339,9 @@ internal object Sheet {
         }
 
         val card = FrameLayout(context).apply {
-            background = context.roundRect(palette.surface, context.px(R.dimen.radius_sheet).toFloat())
+            val radius = context.px(R.dimen.radius_sheet).toFloat()
+            background = if (palette.glass) GlassDrawable(this, backdrop ?: (context as? SheetHost)?.sheetBackdrop, radius, palette.elevated)
+                else context.roundRect(palette.surface, radius)
             clipToOutline = true
             addView(ScrollView(context).apply {
                 isVerticalScrollBarEnabled = false
@@ -326,7 +358,7 @@ internal object Sheet {
             attributes = attributes.apply { y = context.dp(12) }
             setWindowAnimations(android.R.style.Animation_InputMethod)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0.45f)
+            setDimAmount(if (palette.glass) 0.15f else 0.45f)
         }
         // Long sheets scroll inside 85% of the window height.
         card.post {

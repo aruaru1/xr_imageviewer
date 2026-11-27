@@ -57,7 +57,7 @@ internal class GalleryController(
     private val thumbnails = LruCache<Uri, Bitmap>(40)
     private val thumbnailSlots = Semaphore(2)
     private val music = GalleryMusic(activity, report)
-    private val palette by lazy { Palette.viewer(activity) }
+    private val palette get() = (activity as? SheetHost)?.sheetPalette ?: Palette.viewer(activity)
     private val favorites = readEntries("favorites").toMutableList()
     private val recents = readEntries("recents").toMutableList()
     private var queue = emptyList<GalleryEntry>()

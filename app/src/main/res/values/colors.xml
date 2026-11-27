@@ -41,4 +41,16 @@
     <color name="editor_dark_on_primary">#FF152632</color>
     <color name="editor_dark_focus">#FFA9CBE0</color>
     <color name="editor_dark_accent_fill">#33A9CBE0</color>
+
+    <!-- Glass: dark-tinted translucent material over the photo or an ambient colour field -->
+    <color name="glass_tint">#7A0D131D</color>
+    <color name="glass_tint_strong">#B30D131D</color>
+    <color name="glass_fill">#24FFFFFF</color>
+    <color name="glass_separator">#2EFFFFFF</color>
+    <color name="glass_label">#FFFFFFFF</color>
+    <color name="glass_label_secondary">#FFD8DEE8</color>
+    <color name="glass_label_tertiary">#FF9AA3B0</color>
+    <color name="glass_accent">#FF8FBDFF</color>
+    <color name="glass_on_accent">#FF0B1730</color>
+    <color name="glass_accent_fill">#3D8FBDFF</color>
 </resources>

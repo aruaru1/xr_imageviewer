@@ -36,7 +36,7 @@ internal class NetworkBrowser(
             browse(connected)
             return
         }
-        Sheet.show(activity, Palette.viewer(activity), "NAS 연결", listOf(SheetSection(null, listOf(
+        Sheet.show(activity, (activity as? SheetHost)?.sheetPalette ?: Palette.viewer(activity), "NAS 연결", listOf(SheetSection(null, listOf(
             SheetItem("SMB 2 / 3", R.drawable.ic_lan, "서명된 연결로 공유 폴더 읽기", opensMore = true) { connect(true) },
             SheetItem("DLNA · 수동 주소", R.drawable.ic_dns, "미디어 서버의 장치 설명 주소", opensMore = true) { connect(false) },
         ))))

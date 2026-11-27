@@ -65,14 +65,19 @@ import kotlinx.coroutines.withContext
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @SuppressLint("RestrictedApi")
-class MainActivity : ComponentActivity() {
+internal class MainActivity : ComponentActivity(), SheetHost {
     private lateinit var chrome: ViewerChrome
     private lateinit var output: ViewerOutput
     private lateinit var settingsControls: LinearLayout
     private lateinit var mode: Segmented
     private lateinit var projection: Segmented
     private lateinit var gallery: GalleryController
-    private val viewerPalette by lazy { Palette.viewer(this) }
+    private val darkPalette by lazy { Palette.viewer(this) }
+    private var theme = AppTheme.SYSTEM
+    private val viewerPalette: Palette get() = if (theme == AppTheme.GLASS) Palette.glass(this) else darkPalette
+    override val sheetPalette: Palette get() = viewerPalette
+    override val sheetBackdrop: Backdrop?
+        get() = editor?.backdrop?.takeIf { editorDialog?.isShowing == true } ?: chrome.sheetBackdrop
 
     private var media: ViewerMedia? = null
     private val player get() = (media as? ViewerMedia.Video)?.player
@@ -160,6 +165,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         output = ViewerOutput(chrome.stage, ::createSpatialPresenter)
+        theme = AppTheme.parse(getPreferences(0).getString(AppTheme.KEY, null))
+        chrome.setGlass(theme == AppTheme.GLASS)
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         setContentView(chrome.root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -183,14 +190,14 @@ class MainActivity : ComponentActivity() {
             }
         })
         // Only a real change of position is a user choice.
-        mode = Segmented(this, viewerPalette, listOf("자동", "2D", "SBS", "SBS 반폭", "상하", "상하 반폭"), "눈 배치") { index ->
+        mode = Segmented(this, darkPalette, listOf("자동", "2D", "SBS", "SBS 반폭", "상하", "상하 반폭"), "눈 배치") { index ->
             if (index != modeIndex) {
                 modeIndex = index
                 val next = if (index == 0) automaticLayout else StereoLayout.entries[index - 1]
                 if (layout != next) { layout = next; showOutput() }
             }
         }
-        projection = Segmented(this, viewerPalette, listOf("자동", "평면", "VR180", "VR360"), "투영") { index ->
+        projection = Segmented(this, darkPalette, listOf("자동", "평면", "VR180", "VR360"), "투영") { index ->
             if (index != projectionIndex) {
                 projectionIndex = index
                 val next = if (index == 0) automaticProjection else Projection.entries[index - 1]
@@ -198,8 +205,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         settingsControls = column().apply {
-            addView(sheetGroup(viewerPalette, "눈 배치", mode))
-            addView(sheetGroup(viewerPalette, "투영", projection))
+            addView(sheetGroup(darkPalette, "눈 배치", mode))
+            addView(sheetGroup(darkPalette, "투영", projection))
         }
         showOutput()
         if (packageManager.hasSystemFeature("android.software.xr.api.spatial") ||
@@ -414,8 +421,32 @@ class MainActivity : ComponentActivity() {
             if (current != null) add(SheetItem("즐겨찾기 전환", R.drawable.ic_star) { gallery.favorite() })
             add(SheetItem("오픈소스 및 라이선스", R.drawable.ic_description, opensMore = true) { showLicenses() })
         }
-        Sheet.show(this, viewerPalette, "보기 설정", listOf(SheetSection("더 보기", rows)), content = settingsControls,
-            onDismiss = { (settingsControls.parent as? android.view.ViewGroup)?.removeView(settingsControls) })
+        val palette = viewerPalette
+        mode.setPalette(palette)
+        projection.setPalette(palette)
+        var sheet: android.app.Dialog? = null
+        val themes = Segmented(this, palette, AppTheme.entries.map { it.title }, "테마") { index ->
+            applyAppTheme(AppTheme.entries[index])
+            // Reopen so the sheet itself shows the chosen material.
+            sheet?.dismiss()
+            chrome.root.post { showViewingSettings() }
+        }.apply { select(theme.ordinal) }
+        val content = column().apply {
+            addView(settingsControls)
+            addView(sheetGroup(palette, "테마", themes))
+            addView(text("라이트·다크·시스템은 SBS 편집기에, 글래스는 앱 전체에 적용됩니다.", R.dimen.text_caption,
+                palette.secondary).apply { setPadding(dp(4), dp(6), dp(4), 0) })
+        }
+        sheet = Sheet.show(this, palette, "보기 설정", listOf(SheetSection("더 보기", rows)), content = content,
+            onDismiss = { content.removeView(settingsControls) })
+    }
+
+    /** Stores the shared theme and applies it to the viewer and an open SBS editor. */
+    private fun applyAppTheme(next: AppTheme) {
+        theme = next
+        getPreferences(0).edit().putString(AppTheme.KEY, next.name).apply()
+        chrome.setGlass(next == AppTheme.GLASS)
+        editor?.applyTheme()
     }
 
     private fun showLicenses() {
@@ -617,6 +648,7 @@ class MainActivity : ComponentActivity() {
             detection + formatLabel + projectionLabel, editingPair = pairPreviewDialog != null,
             navigation = gallery.navigation(),
             spaceControls = spaceControls(inSpace, projectionMode, current is ViewerMedia.Photo, layout, reversed, sizeIndex))
+        chrome.contentChanged()
         video?.let(::updateTransport)
     }
 
@@ -751,6 +783,10 @@ class MainActivity : ComponentActivity() {
                 if (!wantsSpatial && scene != null) handleViewerAction(ViewerAction.SPACE) else showOutput()
             },
             dismiss = { closeEditor(dialog) },
+            themeChanged = { next ->
+                theme = next
+                chrome.setGlass(next == AppTheme.GLASS)
+            },
         )
         editor = panel
         editorDialog = dialog

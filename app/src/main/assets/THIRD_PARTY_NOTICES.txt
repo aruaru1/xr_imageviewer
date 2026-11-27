@@ -19,13 +19,14 @@ https://developers.google.com/photos/support/api-policy
 SDK 배포본의 제3자 고지: licenses/GOOGLE_PLAY_SERVICES_AUTH_NOTICES.txt
 
 Apache License 2.0
-AndroidX 및 Jetpack XR · The Android Open Source Project
-Media3 · The Android Open Source Project
-Impress 및 Guava · Google
-OkHttp 및 Okio · Square
-Kotlin 및 kotlinx.coroutines · JetBrains
-JSpecify 및 기타 Apache-2.0 전이 의존성
-SMBJ 0.14.0 및 asn-one 0.6.0 · Jeroen van Erp와 프로젝트 기여자
+AndroidX (Activity, Core, Lifecycle 등) · The Android Open Source Project
+Jetpack XR SceneCore·Runtime·ARCore 1.0.0-beta01 · The Android Open Source Project
+Media3 1.10.0 · The Android Open Source Project
+Impress 1.0.0-beta01 · Google
+Guava 33.3.1, failureaccess 1.0.2, Error Prone annotations 2.30.0 · Google
+OkHttp 4.12.0, Okio 3.6.0 · Square
+Kotlin 표준 라이브러리, kotlinx.coroutines · JetBrains
+JSpecify 1.0.0 · JSpecify 기여자SMBJ 0.14.0 및 asn-one 0.6.0 · Jeroen van Erp와 프로젝트 기여자
 Material Symbols 아이콘 · Google
 https://www.apache.org/licenses/LICENSE-2.0
 
@@ -40,4 +41,5 @@ OkHttp에 포함된 Public Suffix List 데이터
 https://publicsuffix.org/list/
 https://www.mozilla.org/MPL/2.0/
 
-라이선스 전문은 APK의 licenses/ 디렉터리에 포함되어 있습니다.
+각 라이선스 전문은 아래 목록에서 열어 볼 수 있으며, APK의 licenses/ 디렉터리에도 포함되어 있습니다.
+이 앱에는 GPL·LGPL 라이선스 구성 요소가 포함되어 있지 않습니다.

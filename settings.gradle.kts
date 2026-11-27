@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "XR Image Viewer"
-include(":app", ":stereo-viewer")
+include(":app", ":stereo-viewer", ":xr-extensions-stub")

@@ -1,6 +1,6 @@
 # XR Image Viewer
 
-Galaxy XR와 XREAL Project Aura를 대상으로 2D·좌우 분할(SBS)·상하 분할(TB)·VR180/360 사진과 영상을 보고, 사진 두 장을 SBS JPEG 한 장으로 만드는 Android 앱입니다.
+헤드셋형·글라스형 Android XR 기기를 대상으로 2D·좌우 분할(SBS)·상하 분할(TB)·VR180/360 사진과 영상을 보고, 사진 두 장을 SBS JPEG 한 장으로 만드는 Android 앱입니다.
 
 ## 실행
 
@@ -53,4 +53,4 @@ Google Photos Picker는 SBS 변환 목적으로 직접 선택한 사진만 읽�
 
 SceneCore 1.0.0-beta01, Media3 1.10.0, Kotlin 2.0.21, AGP 8.13.2를 사용합니다. 라이브러리 minSdk는 24이며 `StereoImages.decode`에는 API 28 이상이 필요합니다. 앱 minSdk는 29입니다. Quest_HUD 병합 통합은 별도 검증이 필요합니다.
 
-[뷰어 구조와 화면 재설계](docs/VIEWER_REDESIGN.md) · [immerGallery 기능 비교](docs/IMMERGALLERY.md) · [초기 구현 계획](docs/PLAN.md) · [의존성과 라이선스](docs/LICENSES.md)
+[뷰어 구조와 화면 재설계](docs/VIEWER_REDESIGN.md) · [XR 갤러리 앱 기능 비교](docs/XR_GALLERY_COMPARISON.md) · [초기 구현 계획](docs/PLAN.md) · [의존성과 라이선스](docs/LICENSES.md)

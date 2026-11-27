@@ -357,18 +357,28 @@ internal class PairEditor(
         reopenButton.isEnabled = idle
     }
 
-    fun load(uri: Uri) = load(selected) {
+    fun load(uri: Uri) = load(selected, reader(uri))
+
+    /** Loads a shared photo into one eye (0 = left, 1 = right). */
+    fun load(eye: Int, uri: Uri) = load(eye, reader(uri))
+
+    /** Loads both originals at once, for example two photos shared from another app. */
+    fun loadPair(left: Uri, right: Uri) = load(mapOf(0 to reader(left), 1 to reader(right)))
+
+    fun load(eye: Int, read: () -> Bitmap) = load(mapOf(eye to read))
+
+    private fun reader(uri: Uri): () -> Bitmap = {
         StereoImages.decode(ImageDecoder.createSource(activity.contentResolver, uri), maxEdge = 2048)
     }
 
-    fun load(eye: Int, read: () -> Bitmap) {
+    private fun load(reads: Map<Int, () -> Bitmap>) {
         if (io?.isActive == true) return
         cancelAlignment()
         render?.cancel()
         render = null
         io = activity.lifecycleScope.launch {
             try {
-                slots[eye] = withContext(Dispatchers.IO) { read() }
+                for ((eye, read) in reads) slots[eye] = withContext(Dispatchers.IO) { read() }
                 leftButton.text = if (slots[0] == null) "왼쪽 사진 열기" else "왼쪽 다시 선택"
                 rightButton.text = if (slots[1] == null) "오른쪽 사진 열기" else "오른쪽 다시 선택"
                 val left = slots[0]

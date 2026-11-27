@@ -376,7 +376,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                     },
                 )),
                 SheetSection("다른 방법", listOf(
-                    SheetItem("Google 포토 앱 열기", R.drawable.ic_open_in_new, "사진을 열고 공유 → XR Image Viewer") { openGooglePhotosApp() },
+                    SheetItem("Google 포토 앱 열기", R.drawable.ic_open_in_new, "공유 → XR Image Viewer · 2장을 보내면 SBS로") { openGooglePhotosApp() },
                     SheetItem("Google 계정에서 선택", R.drawable.ic_view_in_ar, "SBS 만들기 원본으로 한 장씩") { openEditor() },
                     SheetItem("NAS에서 보기", R.drawable.ic_dns, "동기화한 사본을 WebDAV·SMB·DLNA로", opensMore = true) { showNasSources() },
                 )),
@@ -457,15 +457,49 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             return
         }
         val dialog = editorDialog
-        if (dialog == null) gallery.adoptShared(items)
-        else AlertDialog.Builder(editorDialogContext()).setTitle("공유된 미디어 열기")
-            .setMessage("공유 미디어를 열면 현재 SBS 편집이 닫힙니다.")
-            .setNegativeButton("편집 계속", null)
-            .setPositiveButton("열기") { _, _ ->
+        val offer = ShareOffer.of(dialog != null, items.map { contentResolver.getType(it) })
+        // Closes the editor (leaving a stereo preview first) and opens the shared items in the viewer.
+        fun viewShared() {
+            if (dialog != null) {
                 if (pairPreviewDialog != null) returnToPairEditor()
                 dialog.dismiss()
-                gallery.adoptShared(items)
-            }.show()
+            }
+            gallery.adoptShared(items)
+        }
+        // Puts shared photos into the open editor, returning from a stereo preview first.
+        fun intoEditor(load: (PairEditor) -> Unit) {
+            if (pairPreviewDialog != null) returnToPairEditor()
+            editor?.let(load)
+        }
+        when (offer) {
+            ShareOffer.VIEW -> gallery.adoptShared(items)
+            ShareOffer.MAKE_SBS -> AlertDialog.Builder(dialogContext).setTitle("공유된 사진 2장")
+                .setMessage("첫 번째 사진을 왼쪽, 두 번째 사진을 오른쪽 원본으로 SBS를 만들 수 있습니다. 순서는 편집기에서 바꿀 수 있습니다.")
+                .setNegativeButton("그냥 보기") { _, _ -> gallery.adoptShared(items) }
+                .setPositiveButton("SBS로 만들기") { _, _ ->
+                    openEditor()
+                    editor?.loadPair(items[0], items[1])
+                }.show()
+            ShareOffer.USE_AS_EYE -> AlertDialog.Builder(editorDialogContext()).setTitle("공유된 사진")
+                .setItems(arrayOf("왼쪽 사진으로 사용", "오른쪽 사진으로 사용", "그냥 보기 (편집 닫기)")) { _, which ->
+                    when (which) {
+                        0, 1 -> intoEditor { it.load(which, items[0]) }
+                        else -> viewShared()
+                    }
+                }
+                .setNegativeButton("취소", null).show()
+            ShareOffer.REPLACE_PAIR -> AlertDialog.Builder(editorDialogContext()).setTitle("공유된 사진 2장")
+                .setMessage("첫 번째 사진을 왼쪽, 두 번째 사진을 오른쪽 원본으로 바꿀 수 있습니다. 지금 조정한 값은 새 사진에 맞게 다시 맞춰집니다.")
+                .setNeutralButton("취소", null)
+                .setNegativeButton("그냥 보기 (편집 닫기)") { _, _ -> viewShared() }
+                .setPositiveButton("원본으로 사용") { _, _ -> intoEditor { it.loadPair(items[0], items[1]) } }
+                .show()
+            ShareOffer.CLOSE_EDITOR_TO_VIEW -> AlertDialog.Builder(editorDialogContext()).setTitle("공유된 미디어 열기")
+                .setMessage("공유 미디어를 열면 현재 SBS 편집이 닫힙니다.")
+                .setNegativeButton("편집 계속", null)
+                .setPositiveButton("열기") { _, _ -> viewShared() }
+                .show()
+        }
     }
 
     private fun showViewingSettings() {

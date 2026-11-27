@@ -815,11 +815,9 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             dialog.dismiss()
             return
         }
-        AlertDialog.Builder(panel.dialogContext()).setTitle("SBS 편집을 닫을까요?")
-            .setMessage("불러온 사진과 보정이 사라집니다. 결과를 남기려면 먼저 JPEG로 저장하세요.")
-            .setNegativeButton("계속 편집", null)
-            .setPositiveButton("닫기") { _, _ -> dialog.dismiss() }
-            .show()
+        Sheet.show(this, panel.palette, "SBS 편집을 닫을까요?",
+            message = "불러온 사진과 보정이 사라집니다. 결과를 남기려면 먼저 JPEG로 저장하세요.",
+            actions = listOf(SheetAction("계속 편집"), SheetAction("닫기", Emphasis.PRIMARY) { dialog.dismiss() }))
     }
 
     private fun returnToPairEditor() {
@@ -840,11 +838,13 @@ internal class MainActivity : ComponentActivity(), SheetHost {
 
     override fun onStart() {
         super.onStart()
+        chrome.setVisible(true)
         gallery.resume()
         if (holds.start()) player?.play()
     }
 
     override fun onStop() {
+        chrome.setVisible(false)
         gallery.suspend()
         saveVideoPosition()
         holds.stop(player?.playWhenReady == true)

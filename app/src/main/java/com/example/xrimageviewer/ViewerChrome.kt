@@ -280,7 +280,7 @@ internal class ViewerChrome(
                     root.addView(panelView, FrameLayout.LayoutParams(-1, -1))
                     // Above the toolbar, out of the middle of the picture.
                     bottomArea.addView(status, 0, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = context.dp(10) })
-                    status.background = surface(status, 999f)
+                    status.background = statusSurface()
                     status.setTextColor(palette.label)
                 }
                 Page.SPACE -> {
@@ -321,28 +321,66 @@ internal class ViewerChrome(
         override fun run() {
             if (!glass || page != Page.PANEL) return
             stageBackdrop.capture(stage)
-            // Video frames change constantly: refresh the small backdrop once a second, not per frame.
-            if (hasVideo) root.postDelayed(this, 1_000)
+            // The snapshot only feeds sheets and the light/dark text choice; video refreshes it twice a second.
+            if (hasVideo) root.postDelayed(this, 500)
+        }
+    }
+
+    /** While video plays under glass, redraw the live glass about 30 times a second. */
+    private val liveFrames = object : android.view.Choreographer.FrameCallback {
+        private var odd = false
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!glass || page != Page.PANEL || !hasVideo) return
+            odd = !odd
+            if (odd && chromeVisible) stageBackdrop.invalidateHosts()
+            android.view.Choreographer.getInstance().postFrameCallback(this)
         }
     }
 
     fun setGlass(enabled: Boolean) {
         if (glass == enabled) return
         glass = enabled
-        if (!enabled) stageBackdrop.clear()
+        stageBackdrop.liveSource = stage.takeIf { enabled }
+        if (enabled) GlassLight.start(context) else {
+            GlassLight.stop()
+            stageBackdrop.clear()
+        }
         restyle()
         contentChanged()
+    }
+
+    /** Pauses or resumes the tilt-following light with the activity. */
+    fun setVisible(visible: Boolean) {
+        if (visible && glass) GlassLight.start(context) else GlassLight.stop()
     }
 
     /** The picture on the stage changed or moved: refresh the backdrop shortly, after layout settles. */
     fun contentChanged() {
         root.removeCallbacks(captureStage)
-        if (glass && page == Page.PANEL) root.postDelayed(captureStage, 150)
+        if (glass && page == Page.PANEL) {
+            root.postDelayed(captureStage, 150)
+            android.view.Choreographer.getInstance().removeFrameCallback(liveFrames)
+            if (hasVideo) android.view.Choreographer.getInstance().postFrameCallback(liveFrames)
+        }
     }
 
-    private fun surface(view: View, radius: Float, backdrop: Backdrop? = stageBackdrop): android.graphics.drawable.Drawable =
-        if (glass) GlassDrawable(view, backdrop, radius, glassPalette.surface)
+    private fun surface(
+        view: View, radius: Float, backdrop: Backdrop? = stageBackdrop,
+        style: GlassStyle = GlassStyle.CONTROL, onTone: ((Boolean) -> Unit)? = null,
+    ): android.graphics.drawable.Drawable =
+        if (glass) GlassDrawable(view, backdrop, radius, style, onTone)
         else context.roundRect(glassColor, radius, palette.separator.takeIf { radius < 999f } ?: 0)
+
+    /** Over bright content the clear glass keeps its light tint and switches text and icons to dark. */
+    private fun toolbarTone(light: Boolean) {
+        val ink = if (light) 0xFF15181D.toInt() else palette.label
+        for (button in listOf(previous, play, next, open, settings)) button.drawable?.setTint(ink)
+        divider.setBackgroundColor(if (light) 0x33000000 else palette.separator)
+    }
+
+    private fun statusSurface() = surface(status, 999f, style = GlassStyle.LABEL, onTone = { light ->
+        status.setTextColor(if (light) 0xFF15181D.toInt() else palette.label)
+    })
 
     private fun applyPageBackground() {
         when (page) {
@@ -358,12 +396,16 @@ internal class ViewerChrome(
     private fun restyle() {
         val p = if (glass) glassPalette else palette
         applyPageBackground()
-        format.background = if (glass) surface(format, 999f) else context.roundRect(palette.fill, 999f)
-        toolbar.background = surface(toolbar, context.dp(30).toFloat())
-        if (page == Page.PANEL) status.background = surface(status, 999f)
-        spaceDock.background = surface(spaceDock, context.px(R.dimen.radius_sheet).toFloat(), null)
+        format.background = if (glass) surface(format, 999f, style = GlassStyle.LABEL, onTone = { light ->
+            format.setTextColor(if (light) 0xFF15181D.toInt() else palette.label)
+        }) else context.roundRect(palette.fill, 999f)
+        if (!glass) format.setTextColor(palette.label)
+        toolbar.background = surface(toolbar, context.dp(30).toFloat(), onTone = ::toolbarTone)
+        if (!glass) toolbarTone(false)
+        if (page == Page.PANEL) status.background = statusSurface()
+        spaceDock.background = surface(spaceDock, context.px(R.dimen.radius_sheet).toFloat(), null, GlassStyle.PANEL)
         val tileRadius = context.px(R.dimen.radius_card).toFloat()
-        for (tile in tiles) tile.background = if (glass) GlassDrawable(tile, homeBackdrop, tileRadius, p.surface)
+        for (tile in tiles) tile.background = if (glass) GlassDrawable(tile, homeBackdrop, tileRadius, GlassStyle.PANEL)
             else context.capsuleBackground(palette.copy(fill = palette.surface), Emphasis.PLAIN, tileRadius)
         homeOpen.applyCapsule(p, Emphasis.PRIMARY, R.drawable.ic_photo_library)
         space.applyCapsule(p, Emphasis.PRIMARY, R.drawable.ic_fullscreen)

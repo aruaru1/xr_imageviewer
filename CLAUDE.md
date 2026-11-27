@@ -1,10 +1,10 @@
 # XR Image Viewer 인수인계
 
-Claude가 이후 개발과 검증을 주도한다. **첫 작업은 헤드셋형·글라스형 Android XR 실기기에서 Google 포토의 클라우드 접근을 확인하고, Fable이 찾은 재생·편집 오류를 그다음 수정하는 것**이다. 기준은 2026-11-26의 **0.5.2** 앱 코드와 [병합된 PR #7](https://github.com/aruaru1/xr_imageviewer/pull/7)이다.
+Claude가 이후 개발과 검증을 주도한다. **첫 작업은 헤드셋형·글라스형 Android XR 실기기에서 Google 포토의 클라우드 접근을 확인하고, Fable이 찾은 재생·편집 오류를 그다음 수정하는 것**이다. 현재 기준은 2026-11-28 `main`의 **0.6.5** 앱 코드다(PR #9–#16 병합). 0.5.3 이후 수정과 디자인·테마·따라오기·Play 준비 변경은 모두 실기기 확인이 남아 있다.
 
 ## 시작
 
-- 비공개 저장소는 [aruaru1/xr_imageviewer](https://github.com/aruaru1/xr_imageviewer)다. 앱 기준 커밋은 `3413bcbec30ac262944f6eeec56edd05d1f5ab0b`다. 새 작업 전에 `git status --short --branch`, `git remote -v`, `git worktree list`로 현재 변경과 기준을 확인한다.
+- 비공개 저장소는 [aruaru1/xr_imageviewer](https://github.com/aruaru1/xr_imageviewer)다. 앱 기준 커밋은 `1d741cfa96a222b65ad34e2076c95d038c4800e2`(PR #16 병합)다. 0.5.2 기준이던 커밋은 `3413bcbec30ac262944f6eeec56edd05d1f5ab0b`다. 새 작업 전에 `git status --short --branch`, `git remote -v`, `git worktree list`로 현재 변경과 기준을 확인한다.
 - Windows 공통 지침은 상위 프로젝트 폴더의 `AGENTS.md`를 확인한다. 기능 변경은 `codex/*` 브랜치와 비공개 PR로 진행한다. 영향 범위만 로컬에서 검증한 뒤 `main`에 병합한다. 기기 설치와 외부 배포는 해당 대상과 버전을 구분한다.
 - 사용자가 관리하는 실제 NAS 주소·자격 증명, Google 계정과 토큰, 서명 키, 로컬 검증 사진은 저장소에 올리지 않는다. 작업 기록과 APK는 로컬 `.planning/`, `review-local/`에 두고 필요한 소스만 스테이징한다.
 
@@ -54,6 +54,7 @@ Claude가 이후 개발과 검증을 주도한다. **첫 작업은 헤드셋형�
   ```
 
 - 첫 줄은 앱 변경용이다. 두 번째 줄은 스테레오 라이브러리 변경에 사용한다. Windows 클라우드 동기화 폴더의 파일 잠금이 재현되면 빌드 출력 경로를 동기화 폴더 밖으로 옮긴다. 표준 APK 출력은 `app/build/outputs/apk/debug/app-debug.apk`다.
+- **0.6.5(main)에서 확인** — 2026-11-28 `main` 병합 후 앱 JVM 45개, lint 오류 0, 디버그 빌드. 0.5.4~0.6.5 버전별 변경과 남은 확인 항목은 각 PR(#10–#16) 본문에 있다. Play 출시 전 사용자 결정 사항(패키지 이름, OAuth 검증, 서명, 방침 게시)은 로컬 `review-local/play-release-readiness.md`에 있다.
 - **0.5.2에서 확인** — 앱 JVM 17개, lint, 디버그 빌드 및 APK 서명 검증. Android 15 에뮬레이터에서 공급자 설정, Google 포토 앱 실행, Google 로그인 화면 진입, 외부 앱이 공유한 사진·영상 및 혼합 목록 확인. 개인 Google 포토 원본 다운로드나 XR 착용 검증은 남아 있다.
 - **이전 버전에서 확인** — 0.4.0~0.5.0 XR 에뮬레이터에서 자동 정렬, Full Space 입체 미리보기·편집 복귀, JPEG 저장·SBS Full 재열기, 라이트·다크 전환. 0.5.1 Android 15 에뮬레이터에서 620→440dp 전환 시 편집·키보드 포커스 유지와 겹침 실패 시 좌우 교환 유지.
 - 0.5.2 검증 APK의 로컬 경로는 `review-local/apk/xr-image-viewer-0.5.2-debug.apk`다. SHA-256은 `6EC05DB1FBB806B1F133F94AD7A00BCF1A11080D0F24BBA8C1906657A5F38FCE`다. PR의 병합 SHA, 설치한 APK, 시험한 기기를 같은 기록에 남긴다.

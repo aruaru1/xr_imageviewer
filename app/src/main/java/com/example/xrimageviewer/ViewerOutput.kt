@@ -26,8 +26,11 @@ internal data class ViewerRenderOptions(
     val inSpace: Boolean,
     val swap: Boolean,
     val scale: Float,
+    /** Flat content in Full Space re-placed in front of the head (see [FollowMode]). */
+    val follow: Boolean = false,
 ) {
     fun forContent(photo: Boolean) = copy(
+        follow = follow && inSpace && presentation.projection == Projection.FLAT,
         swap = swap && photo && presentation.layout != StereoLayout.MONO,
         scale = if (inSpace && presentation.projection == Projection.FLAT) scale else 1f,
     )
@@ -39,7 +42,7 @@ internal data class ViewerRenderOptions(
 /** Owns only the attached output. The caller owns the player and XR session. */
 internal class ViewerOutput(
     private val stage: FrameLayout,
-    private val spatialPresenter: (Projection) -> StereoPresenter,
+    private val spatialPresenter: (ViewerRenderOptions) -> StereoPresenter,
 ) {
     private var media: ViewerMedia? = null
     private var options: ViewerRenderOptions? = null
@@ -67,7 +70,7 @@ internal class ViewerOutput(
         options = normalized
         try {
             if (normalized.inSpace) {
-                val target = spatialPresenter(normalized.presentation.projection)
+                val target = spatialPresenter(normalized)
                 presenter = target
                 when (next) {
                     is ViewerMedia.Photo -> target.showImage(

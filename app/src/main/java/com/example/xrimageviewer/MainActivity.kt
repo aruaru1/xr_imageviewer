@@ -509,7 +509,29 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             background = roundRect(viewerPalette.fill, dp(16).toFloat())
             Linkify.addLinks(this, Linkify.WEB_URLS)
         }
-        Sheet.show(this, viewerPalette, "오픈소스 및 라이선스", content = text)
+        val texts = listOf(
+            "Apache License 2.0" to "licenses/Apache-2.0.txt",
+            "MIT · SLF4J" to "licenses/SLF4J-MIT.txt",
+            "MIT · MBassador" to "licenses/MBassador-MIT.txt",
+            "Bouncy Castle Licence" to "licenses/Bouncy-Castle.html",
+            "Mozilla Public License 2.0" to "licenses/MPL-2.0.txt",
+            "Google Play services 제3자 고지" to "licenses/GOOGLE_PLAY_SERVICES_AUTH_NOTICES.txt",
+        )
+        Sheet.show(this, viewerPalette, "오픈소스 및 라이선스", content = text, sections = listOf(SheetSection("라이선스 전문",
+            texts.map { (title, path) -> SheetItem(title, R.drawable.ic_description, opensMore = true) { showLicenseText(title, path) } })))
+    }
+
+    /** Shows one bundled license file in full. */
+    private fun showLicenseText(title: String, path: String) {
+        val raw = assets.open(path).bufferedReader().use { it.readText() }
+        val body = if (path.endsWith(".html")) android.text.Html.fromHtml(raw, android.text.Html.FROM_HTML_MODE_COMPACT) else raw
+        val view = text("", R.dimen.text_caption, viewerPalette.secondary).apply {
+            this.text = body
+            setTextIsSelectable(false)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundRect(viewerPalette.fill, dp(16).toFloat())
+        }
+        Sheet.show(this, viewerPalette, title, content = view)
     }
 
     private fun createSpatialPresenter(options: ViewerRenderOptions): StereoPresenter {

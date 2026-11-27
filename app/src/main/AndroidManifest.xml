@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.software.xr.immersive" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android XR: head pose, used only when 'follow' is on or to centre panoramas. -->
+    <uses-permission android:name="android.permission.HEAD_TRACKING" />
     <queries>
         <package android:name="com.google.android.apps.photos" />
         <package android:name="com.google.android.apps.photosxr" />

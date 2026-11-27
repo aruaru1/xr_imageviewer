@@ -44,7 +44,10 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.xr.arcore.ArDevice
+import androidx.xr.runtime.Config
+import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.Session
+import androidx.xr.runtime.SessionConfigureSuccess
 import androidx.xr.runtime.SessionCreateSuccess
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
@@ -172,6 +175,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         theme = resolvedTheme()
         chrome.applyTheme(theme)
         applySystemBars()
+        followMode = FollowMode.parse(getPreferences(0).getString(FollowMode.KEY, null))
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         setContentView(chrome.root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -233,6 +237,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         }
         if (session != null) {
             xrSession = session
+            configureTracking()
             scene = session.sessionConnectors.filterIsInstance<Scene>().firstOrNull()
             scene?.let {
                 spatialCapability = SpatialCapability.SPATIAL_3D_CONTENT in it.spatialCapabilities
@@ -435,6 +440,15 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         val content = column().apply {
             addView(sheetGroup(palette, "눈 배치", mode))
             addView(sheetGroup(palette, "투영", projection))
+            if (scene != null) {
+                val follow = Segmented(this@MainActivity, palette, FollowMode.entries.map { it.title }, "따라오기") { index ->
+                    setFollowMode(FollowMode.entries[index])
+                }.apply { select(followMode.ordinal) }
+                addView(sheetGroup(palette, "공간 보기 따라오기", follow))
+                addView(text(if (projectionMode == Projection.FLAT) "Full Space에서 평면·SBS 콘텐츠가 머리를 따라옵니다. VR180·360은 제자리에 고정됩니다."
+                    else "VR180·360은 주변을 감싸므로 항상 제자리에 고정됩니다.", R.dimen.text_caption, palette.secondary)
+                    .apply { setPadding(dp(4), dp(6), dp(4), 0) })
+            }
             addView(sheetGroup(palette, "테마", themes))
             addView(text("앱 전체에 적용됩니다.", R.dimen.text_caption, palette.secondary)
                 .apply { setPadding(dp(4), dp(6), dp(4), 0) })
@@ -461,6 +475,17 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         chrome.applyTheme(theme)
         editor?.applyTheme()
         applySystemBars()
+        if (editorDialog?.isShowing == true) hideViewerBehindEditor()
+    }
+
+    /**
+     * Hides the viewer while the SBS editor is open. On a phone or tablet the window behind the editor then
+     * takes the theme background (it is transparent for XR panels, where nothing should show behind).
+     */
+    private fun hideViewerBehindEditor() {
+        chrome.root.visibility = View.INVISIBLE
+        if (scene == null) window.setBackgroundDrawable(ColorDrawable(
+            if (theme == AppTheme.LIGHT) getColor(R.color.light_background) else getColor(R.color.viewer_background)))
     }
 
     private fun applySystemBars() {
@@ -487,10 +512,13 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         Sheet.show(this, viewerPalette, "오픈소스 및 라이선스", content = text)
     }
 
-    private fun createSpatialPresenter(projection: Projection): StereoPresenter {
+    private fun createSpatialPresenter(options: ViewerRenderOptions): StereoPresenter {
         val session = requireNotNull(xrSession)
         val activeScene = requireNotNull(scene)
-        return if (projection == Projection.FLAT) {
+        return if (options.follow) {
+            followPose = null
+            StereoPresenter(session, activeScene.activitySpace, headFollowPose(FollowMode.INSTANT) ?: viewerPose())
+        } else if (options.presentation.projection == Projection.FLAT) {
             StereoPresenter(session, activeScene.mainPanelEntity, Pose(Vector3(0f, 0.48f, 0.03f)))
         } else {
             val pose = panoramaPose ?: viewerPose().also { panoramaPose = it }
@@ -511,7 +539,93 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         val activePose = activeScene.perceptionSpace.transformPoseTo(head, activeScene.activitySpace)
         val direction = activePose.rotation * Vector3.Forward
         val yaw = kotlin.math.atan2(-direction.x, -direction.z)
-        return Pose(activePose.translation, Quaternion.fromAxisAngle(Vector3.Up, yaw))
+        // fromAxisAngle takes degrees.
+        return Pose(activePose.translation, Quaternion.fromAxisAngle(Vector3.Up, Math.toDegrees(yaw.toDouble()).toFloat()))
+    }
+
+    // Head follow --------------------------------------------------------------------------------
+
+    private var followMode = FollowMode.FIXED
+    private var followPose: FollowPose? = null
+    private var followJob: Job? = null
+    private var tracking = false
+    private val headPermission = "android.permission.HEAD_TRACKING"
+    private val requestHead = registerForActivityResult(Contracts.RequestPermission()) { granted ->
+        if (granted) {
+            configureTracking()
+            showOutput()
+        } else {
+            setFollowMode(FollowMode.FIXED)
+            report("머리 위치 권한이 없어 따라오기를 쓸 수 없습니다. 콘텐츠는 제자리에 고정됩니다.")
+        }
+    }
+
+    /** Device (head) tracking is needed for following and for centring panoramas on the viewer. */
+    private fun configureTracking(): Boolean {
+        val session = xrSession ?: return false
+        if (tracking) return true
+        if (checkSelfPermission(headPermission) != PackageManager.PERMISSION_GRANTED) return false
+        tracking = try {
+            session.configure(Config(deviceTracking = DeviceTrackingMode.LAST_KNOWN)) is SessionConfigureSuccess
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalStateException) {
+            false
+        } catch (_: UnsupportedOperationException) {
+            false
+        }
+        return tracking
+    }
+
+    private fun setFollowMode(next: FollowMode) {
+        followMode = next
+        getPreferences(0).edit().putString(FollowMode.KEY, next.name).apply()
+        if (next != FollowMode.FIXED && !configureTracking() && xrSession != null &&
+            checkSelfPermission(headPermission) != PackageManager.PERMISSION_GRANTED) {
+            requestHead.launch(headPermission)
+        }
+        showOutput()
+    }
+
+    /** The head-relative target pose, smoothed for [mode]; null without tracking. */
+    private fun headFollowPose(mode: FollowMode, dtSeconds: Float = 0f): Pose? {
+        val activeScene = scene ?: return null
+        val session = xrSession ?: return null
+        if (!tracking) return null
+        val state = try {
+            ArDevice.getInstance(session).state.value
+        } catch (_: IllegalStateException) {
+            return null
+        }
+        val head = activeScene.perceptionSpace.transformPoseTo(state.devicePose, activeScene.activitySpace)
+        val forward = head.rotation * Vector3.Forward
+        val target = followTarget(head.translation.x, head.translation.y, head.translation.z,
+            forward.x, forward.y, forward.z, FOLLOW_DISTANCE)
+        val next = approach(followPose, target, smoothingFactor(dtSeconds, mode.timeConstant ?: 0f))
+        followPose = next
+        val rotation = Quaternion.fromAxisAngle(Vector3.Up, Math.toDegrees(next.yaw.toDouble()).toFloat()) *
+            Quaternion.fromAxisAngle(Vector3.Right, Math.toDegrees(next.pitch.toDouble()).toFloat())
+        return Pose(Vector3(next.x, next.y, next.z), rotation)
+    }
+
+    /** Re-places followed content on every head-tracking update while it is shown in Full Space. */
+    private fun updateFollowLoop(active: Boolean) {
+        if (!active || !tracking) {
+            followJob?.cancel()
+            followJob = null
+            return
+        }
+        if (followJob?.isActive == true) return
+        val session = xrSession ?: return
+        followJob = lifecycleScope.launch {
+            var last = System.nanoTime()
+            ArDevice.getInstance(session).state.collect {
+                val now = System.nanoTime()
+                val dt = ((now - last) / 1e9f).coerceIn(0f, 0.1f)
+                last = now
+                headFollowPose(followMode, dt)?.let(output::recenter)
+            }
+        }
     }
 
     private fun openLocal(entry: GalleryEntry) {
@@ -642,7 +756,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         val current = media
         val video = player
         var inSpace = wantsSpatial && spatialCapability && current != null
-        val request = ViewerRenderOptions(presentation, inSpace, reversed, sizes[sizeIndex])
+        val request = ViewerRenderOptions(presentation, inSpace, reversed, sizes[sizeIndex],
+            follow = followActive(followMode, inSpace, presentation.projection) && tracking)
         if (inSpace) {
             try {
                 output.show(current, request)
@@ -651,9 +766,10 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 inSpace = false
                 scene?.requestHomeSpace()
                 report("공간 화면 연결에 실패했습니다. 패널에서 볼 수 있습니다.")
-                output.show(current, request.copy(inSpace = false))
+                output.show(current, request.copy(inSpace = false, follow = false))
             }
         } else output.show(current, request)
+        updateFollowLoop(inSpace && request.follow && current != null)
 
         val formatLabel = when (request.presentation.layout) {
             StereoLayout.MONO -> "2D"
@@ -818,6 +934,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         dialog.setOnDismissListener {
             panel.close()
             chrome.root.visibility = View.VISIBLE
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             if (pairPreviewDialog === dialog) pairPreviewDialog = null
             editorDialog = null
             editor = null
@@ -825,7 +942,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             if (holds.leaveEditor()) player?.play()
         }
         dialog.show()
-        chrome.root.visibility = View.INVISIBLE
+        hideViewerBehindEditor()
         dialog.window?.setLayout(-1, -2)
     }
 
@@ -850,7 +967,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         report("")
         if (wantsSpatial) exitSpace() else showOutput()
         dialog.show()
-        chrome.root.visibility = View.INVISIBLE
+        hideViewerBehindEditor()
         dialog.window?.setLayout(-1, -2)
     }
 
@@ -887,3 +1004,6 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         super.onDestroy()
     }
 }
+
+/** Followed flat content sits this far in front of the head, in metres. */
+private const val FOLLOW_DISTANCE = 1.4f

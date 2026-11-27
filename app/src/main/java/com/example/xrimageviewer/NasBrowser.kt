@@ -75,7 +75,7 @@ internal class NasBrowser(
                 withContext(Dispatchers.IO) { server.list(folder) }
             } catch (_: IOException) {
                 report("NAS를 열 수 없습니다. 연결, 계정, 폴더 공유를 확인하세요.")
-                AlertDialog.Builder(activity).setTitle("NAS 폴더 열기 실패")
+                activity.alertBuilder().setTitle("NAS 폴더 열기 실패")
                     .setPositiveButton("연결 변경") { _, _ -> connection = null; open() }
                     .setNegativeButton("닫기", null).show()
                 return@launch
@@ -91,7 +91,7 @@ internal class NasBrowser(
                 }
             }
             report(if (media.isEmpty()) "이 폴더에 지원되는 파일이 없습니다." else "NAS 폴더")
-            AlertDialog.Builder(activity).setTitle("NAS · 폴더 탐색")
+            activity.alertBuilder().setTitle("NAS · 폴더 탐색")
                 .setItems(media.map { if (it.isDirectory) "${it.name}/" else it.name }.toTypedArray()) { _, index ->
                     val entry = media[index]
                     if (entry.isDirectory) {

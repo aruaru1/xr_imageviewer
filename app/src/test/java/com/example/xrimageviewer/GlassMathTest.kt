@@ -54,4 +54,26 @@ class GlassMathTest {
         assertArrayEquals(pixels, out)
         assertTrue(out !== pixels)
     }
+
+    @Test
+    fun firstRunAndOldSystemValueFollowTheSystem() {
+        assertEquals(AppTheme.DARK, AppTheme.resolve(null, systemNight = true))
+        assertEquals(AppTheme.LIGHT, AppTheme.resolve(null, systemNight = false))
+        assertEquals(AppTheme.DARK, AppTheme.resolve("SYSTEM", systemNight = true))
+        assertEquals(AppTheme.LIGHT, AppTheme.resolve("SYSTEM", systemNight = false))
+        assertEquals(AppTheme.LIGHT, AppTheme.resolve("garbage", systemNight = false))
+    }
+
+    @Test
+    fun savedPickWinsOverTheSystem() {
+        assertEquals(AppTheme.LIGHT, AppTheme.resolve("LIGHT", systemNight = true))
+        assertEquals(AppTheme.DARK, AppTheme.resolve("DARK", systemNight = false))
+        assertEquals(AppTheme.GLASS, AppTheme.resolve("GLASS", systemNight = false))
+    }
+
+    @Test
+    fun pickerOffersExactlyLightDarkGlass() {
+        assertEquals(listOf(AppTheme.LIGHT, AppTheme.DARK, AppTheme.GLASS), AppTheme.choices)
+        assertEquals(listOf("라이트", "다크", "글래스"), AppTheme.choices.map { it.title })
+    }
 }

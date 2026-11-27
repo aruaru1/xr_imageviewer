@@ -19,6 +19,7 @@ import android.os.BadParcelableException
 import android.os.Bundle
 import android.os.Process
 import android.provider.MediaStore
+import android.view.ContextThemeWrapper
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -68,14 +69,17 @@ import kotlinx.coroutines.withContext
 internal class MainActivity : ComponentActivity(), SheetHost {
     private lateinit var chrome: ViewerChrome
     private lateinit var output: ViewerOutput
-    private lateinit var settingsControls: LinearLayout
     private lateinit var mode: Segmented
     private lateinit var projection: Segmented
     private lateinit var gallery: GalleryController
     private val darkPalette by lazy { Palette.viewer(this) }
-    private var theme = AppTheme.SYSTEM
-    private val viewerPalette: Palette get() = if (theme == AppTheme.GLASS) Palette.glass(this) else darkPalette
+    /** The resolved theme: light, dark or glass (never SYSTEM). */
+    private var theme = AppTheme.DARK
+    private val viewerPalette: Palette get() = Palette.forTheme(this, theme)
     override val sheetPalette: Palette get() = viewerPalette
+    override val dialogContext: Context
+        get() = ContextThemeWrapper(this,
+            if (theme == AppTheme.LIGHT) R.style.Theme_XrImageViewer_Dialog_Light else R.style.Theme_XrImageViewer_Dialog)
     override val sheetBackdrop: Backdrop?
         get() = editor?.backdrop?.takeIf { editorDialog?.isShowing == true } ?: chrome.sheetBackdrop
 
@@ -165,8 +169,9 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             }
         }
         output = ViewerOutput(chrome.stage, ::createSpatialPresenter)
-        theme = AppTheme.parse(getPreferences(0).getString(AppTheme.KEY, null))
-        chrome.setGlass(theme == AppTheme.GLASS)
+        theme = resolvedTheme()
+        chrome.applyTheme(theme)
+        applySystemBars()
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         setContentView(chrome.root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -203,10 +208,6 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 val next = if (index == 0) automaticProjection else Projection.entries[index - 1]
                 if (projectionMode != next) { projectionMode = next; showOutput() }
             }
-        }
-        settingsControls = column().apply {
-            addView(sheetGroup(darkPalette, "눈 배치", mode))
-            addView(sheetGroup(darkPalette, "투영", projection))
         }
         showOutput()
         if (packageManager.hasSystemFeature("android.software.xr.api.spatial") ||
@@ -346,7 +347,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         try {
             startActivity(Intent(MediaStore.ACTION_PICK_IMAGES_SETTINGS))
         } catch (_: ActivityNotFoundException) {
-            AlertDialog.Builder(this).setTitle("클라우드 미디어 설정")
+            alertBuilder().setTitle("클라우드 미디어 설정")
                 .setMessage("이 기기에서는 사진 선택기 설정을 열 수 없습니다. Google 포토의 설정에서 클라우드 미디어 옵션을 확인하세요.")
                 .setPositiveButton("확인", null).show()
         }
@@ -363,7 +364,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 // The app may have been disabled after resolving the intent.
             }
         }
-        AlertDialog.Builder(this).setTitle("Google 포토 앱")
+        alertBuilder().setTitle("Google 포토 앱")
             .setMessage("이 기기에서 Google 포토 앱을 열 수 없습니다. 설치 여부나 클라우드 미디어 공급자 설정을 확인하세요.")
             .setPositiveButton("확인", null).show()
     }
@@ -425,28 +426,53 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         mode.setPalette(palette)
         projection.setPalette(palette)
         var sheet: android.app.Dialog? = null
-        val themes = Segmented(this, palette, AppTheme.entries.map { it.title }, "테마") { index ->
-            applyAppTheme(AppTheme.entries[index])
+        val themes = Segmented(this, palette, AppTheme.choices.map { it.title }, "테마") { index ->
+            applyAppTheme(AppTheme.choices[index])
             // Reopen so the sheet itself shows the chosen material.
             sheet?.dismiss()
             chrome.root.post { showViewingSettings() }
-        }.apply { select(theme.ordinal) }
+        }.apply { select(AppTheme.choices.indexOf(theme).coerceAtLeast(0)) }
         val content = column().apply {
-            addView(settingsControls)
+            addView(sheetGroup(palette, "눈 배치", mode))
+            addView(sheetGroup(palette, "투영", projection))
             addView(sheetGroup(palette, "테마", themes))
-            addView(text("라이트·다크·시스템은 SBS 편집기에, 글래스는 앱 전체에 적용됩니다.", R.dimen.text_caption,
-                palette.secondary).apply { setPadding(dp(4), dp(6), dp(4), 0) })
+            addView(text("앱 전체에 적용됩니다.", R.dimen.text_caption, palette.secondary)
+                .apply { setPadding(dp(4), dp(6), dp(4), 0) })
         }
         sheet = Sheet.show(this, palette, "보기 설정", listOf(SheetSection("더 보기", rows)), content = content,
-            onDismiss = { content.removeView(settingsControls) })
+            onDismiss = {
+                (mode.parent as? android.view.ViewGroup)?.removeView(mode)
+                (projection.parent as? android.view.ViewGroup)?.removeView(projection)
+            })
     }
 
-    /** Stores the shared theme and applies it to the viewer and an open SBS editor. */
+    /** The saved pick, or light/dark from the system until the user picks one. */
+    private fun resolvedTheme(): AppTheme = AppTheme.resolve(getPreferences(0).getString(AppTheme.KEY, null),
+        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+
+    /** Stores the user's pick and applies it to the viewer, an open SBS editor and the system bars. */
     private fun applyAppTheme(next: AppTheme) {
-        theme = next
         getPreferences(0).edit().putString(AppTheme.KEY, next.name).apply()
-        chrome.setGlass(next == AppTheme.GLASS)
+        themeChanged()
+    }
+
+    private fun themeChanged() {
+        theme = resolvedTheme()
+        chrome.applyTheme(theme)
         editor?.applyTheme()
+        applySystemBars()
+    }
+
+    private fun applySystemBars() {
+        val color = if (theme == AppTheme.LIGHT) getColor(R.color.light_background) else getColor(R.color.viewer_background)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = color
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = color
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = theme == AppTheme.LIGHT
+            isAppearanceLightNavigationBars = theme == AppTheme.LIGHT
+        }
     }
 
     private fun showLicenses() {
@@ -664,7 +690,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         val video = player ?: return
         val repeat = video.repeatMode == Player.REPEAT_MODE_ONE
         val muted = video.volume == 0f
-        AlertDialog.Builder(this).setTitle("재생 옵션")
+        alertBuilder().setTitle("재생 옵션")
             .setItems(arrayOf(
                 if (muted) "소리 켜기" else "음소거",
                 if (repeat) "한 영상 반복 끄기" else "한 영상 반복",
@@ -685,7 +711,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                     }
                     2 -> {
                         val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-                        AlertDialog.Builder(this).setTitle("재생 속도")
+                        alertBuilder().setTitle("재생 속도")
                             .setSingleChoiceItems(speeds.map { "$it×" }.toTypedArray(),
                                 speeds.indexOfFirst { it == video.playbackParameters.speed }) { dialog, index ->
                                 video.setPlaybackSpeed(speeds[index])
@@ -783,10 +809,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 if (!wantsSpatial && scene != null) handleViewerAction(ViewerAction.SPACE) else showOutput()
             },
             dismiss = { closeEditor(dialog) },
-            themeChanged = { next ->
-                theme = next
-                chrome.setGlass(next == AppTheme.GLASS)
-            },
+            themeChanged = { themeChanged() },
         )
         editor = panel
         editorDialog = dialog
@@ -806,7 +829,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         dialog.window?.setLayout(-1, -2)
     }
 
-    private fun editorDialogContext(): Context = editor?.dialogContext() ?: this
+    private fun editorDialogContext(): Context = editor?.dialogContext() ?: dialogContext
 
     /** Closes the SBS editor, asking first when photos or adjustments would be lost. */
     private fun closeEditor(dialog: Dialog) {
@@ -833,6 +856,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // Until the user picks a theme, light/dark follows the system setting.
+        if (AppTheme.parse(getPreferences(0).getString(AppTheme.KEY, null)) == AppTheme.SYSTEM) themeChanged()
         editor?.applyTheme()
     }
 

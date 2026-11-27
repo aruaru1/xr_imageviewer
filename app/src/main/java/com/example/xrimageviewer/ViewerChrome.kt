@@ -32,8 +32,8 @@ internal class ViewerChrome(
     private val onAction: (ViewerAction) -> Unit,
     onSeek: (Int) -> Unit,
 ) {
-    private val palette = Palette.viewer(context)
-    private val glassColor = context.getColor(R.color.viewer_glass)
+    /** Light or dark base palette; glass surfaces use [glassPalette] on top of the dark one. */
+    private var palette = Palette.viewer(context)
 
     val root = FrameLayout(context)
     val stage = FrameLayout(context).apply {
@@ -62,6 +62,8 @@ internal class ViewerChrome(
     // Home (tiles and the main button are restyled for glass)
     private val tiles = mutableListOf<View>()
     private lateinit var homeOpen: android.widget.Button
+    private lateinit var homeTitle: TextView
+    private lateinit var homeSubtitle: TextView
     private val home = buildHome()
 
     // Panel viewer
@@ -127,7 +129,7 @@ internal class ViewerChrome(
     }
     private val toolbar = context.column().apply {
         setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
-        background = context.roundRect(glassColor, context.dp(30).toFloat(), palette.separator)
+        background = context.roundRect(palette.chrome, context.dp(30).toFloat(), palette.separator)
         addView(seek, LinearLayout.LayoutParams(-1, -2).apply {
             marginStart = context.dp(4)
             marginEnd = context.dp(4)
@@ -181,7 +183,7 @@ internal class ViewerChrome(
     private val spaceStatus = FrameLayout(context)
     private val spaceDock = context.column().apply {
         setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(16))
-        background = context.roundRect(glassColor, context.px(R.dimen.radius_sheet).toFloat(), palette.separator)
+        background = context.roundRect(palette.chrome, context.px(R.dimen.radius_sheet).toFloat(), palette.separator)
         addView(context.row().apply {
             addView(context.column().apply {
                 addView(spaceTitle)
@@ -337,13 +339,17 @@ internal class ViewerChrome(
         }
     }
 
-    fun setGlass(enabled: Boolean) {
-        if (glass == enabled) return
-        glass = enabled
-        stageBackdrop.liveSource = stage.takeIf { enabled }
-        if (enabled) GlassLight.start(context) else {
-            GlassLight.stop()
-            stageBackdrop.clear()
+    /** Applies a resolved theme (light, dark or glass) to every viewer surface, without rebuilding views. */
+    fun applyTheme(theme: AppTheme) {
+        val enabled = theme == AppTheme.GLASS
+        palette = if (theme == AppTheme.LIGHT) Palette.light(context) else Palette.viewer(context)
+        if (glass != enabled) {
+            glass = enabled
+            stageBackdrop.liveSource = stage.takeIf { enabled }
+            if (enabled) GlassLight.start(context) else {
+                GlassLight.stop()
+                stageBackdrop.clear()
+            }
         }
         restyle()
         contentChanged()
@@ -369,7 +375,7 @@ internal class ViewerChrome(
         style: GlassStyle = GlassStyle.CONTROL, onTone: ((Boolean) -> Unit)? = null,
     ): android.graphics.drawable.Drawable =
         if (glass) GlassDrawable(view, backdrop, radius, style, onTone)
-        else context.roundRect(glassColor, radius, palette.separator.takeIf { radius < 999f } ?: 0)
+        else context.roundRect(palette.chrome, radius, palette.separator.takeIf { radius < 999f } ?: 0)
 
     /** Over bright content the clear glass keeps its light tint and switches text and icons to dark. */
     private fun toolbarTone(light: Boolean) {
@@ -396,6 +402,21 @@ internal class ViewerChrome(
     private fun restyle() {
         val p = if (glass) glassPalette else palette
         applyPageBackground()
+        stage.setBackgroundColor(palette.background)
+        topBar.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(palette.scrim, Color.TRANSPARENT))
+        for (view in listOf(title, spaceTitle, homeTitle)) view.setTextColor(p.label)
+        for (view in listOf(spaceFormat, sizeLabel, homeSubtitle)) view.setTextColor(p.secondary)
+        for (tile in tiles) {
+            ((tile as ViewGroup).getChildAt(0) as? ImageView)?.drawable?.setTint(p.accent)
+            (tile.getChildAt(1) as? TextView)?.setTextColor(p.label)
+            (tile.getChildAt(2) as? TextView)?.setTextColor(p.secondary)
+        }
+        for (tool in listOf(spacePrevious, spacePlay, spaceNext, spaceSettings)) tool.drawable?.setTint(p.label)
+        seek.progressTintList = android.content.res.ColorStateList.valueOf(p.label)
+        seek.thumbTintList = seek.progressTintList
+        seek.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.tertiary)
+        size.setPalette(p)
+        status.setTextColor(if (page == Page.PANEL) p.label else p.secondary)
         format.background = if (glass) surface(format, 999f, style = GlassStyle.LABEL, onTone = { light ->
             format.setTextColor(if (light) 0xFF15181D.toInt() else palette.label)
         }) else context.roundRect(palette.fill, 999f)
@@ -488,10 +509,12 @@ internal class ViewerChrome(
         val column = context.column().apply {
             setPadding(context.dp(28), context.dp(40), context.dp(28), context.dp(28))
         }
-        column.addView(context.text("XR 미디어 뷰어", R.dimen.text_large_title, palette.label, bold = true).apply {
+        homeTitle = context.text("XR 미디어 뷰어", R.dimen.text_large_title, palette.label, bold = true).apply {
             isAccessibilityHeading = true
-        })
-        column.addView(context.text("사진이나 영상을 열어 감상하세요.", R.dimen.text_body, palette.secondary),
+        }
+        column.addView(homeTitle)
+        homeSubtitle = context.text("사진이나 영상을 열어 감상하세요.", R.dimen.text_body, palette.secondary)
+        column.addView(homeSubtitle,
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(8) })
         homeOpen = context.capsule("미디어 열기", palette, Emphasis.PRIMARY, R.drawable.ic_photo_library, large = true) {
             onAction(ViewerAction.OPEN)

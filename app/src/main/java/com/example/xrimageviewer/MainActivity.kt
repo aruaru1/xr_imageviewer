@@ -339,7 +339,12 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     private fun showGooglePhotosSources() {
         Sheet.show(this, viewerPalette, "Google 포토", listOf(
             SheetSection("감상", listOf(
-                SheetItem("클라우드 미디어 설정", R.drawable.ic_settings, "사진 선택기에 Google 포토 표시") { openCloudMediaSettings() },
+                if (CloudMediaDiagnostics.collect(this@MainActivity).pickerSettingsResolves) {
+                    SheetItem("클라우드 미디어 설정", R.drawable.ic_settings, "사진 선택기에 Google 포토 표시") { openCloudMediaSettings() }
+                } else {
+                    SheetItem("클라우드 미디어 설정", R.drawable.ic_settings, "이 기기에서 바로 열 수 없음 · 다른 방법 보기",
+                        opensMore = true) { showCloudMediaGuide() }
+                },
                 SheetItem("Google 포토 앱 열기", R.drawable.ic_open_in_new, "앱에서 공유로 보내기") { openGooglePhotosApp() },
             )),
             SheetSection("만들기", listOf(
@@ -352,14 +357,62 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         try {
             startActivity(Intent(MediaStore.ACTION_PICK_IMAGES_SETTINGS))
         } catch (_: ActivityNotFoundException) {
-            alertBuilder().setTitle("클라우드 미디어 설정")
-                .setMessage("이 기기에서는 사진 선택기 설정을 열 수 없습니다. Google 포토의 설정에서 클라우드 미디어 옵션을 확인하세요.")
-                .setPositiveButton("확인", null).show()
+            showCloudMediaGuide()
+        } catch (_: SecurityException) {
+            showCloudMediaGuide()
         }
     }
 
+    /** Ways to reach Google Photos media when the photo picker's cloud media settings screen is missing. */
+    private fun showCloudMediaGuide() {
+        Sheet.show(this, viewerPalette, "클라우드 미디어 설정",
+            message = "이 기기는 사진 선택기의 클라우드 미디어 설정 화면을 제공하지 않습니다. " +
+                "사진 선택기의 ⋮ 메뉴에 \"클라우드 미디어 앱\" 항목이 있으면 거기서 Google 포토를 고르세요. " +
+                "없으면 이 기기의 사진 선택기는 클라우드 사진을 보여 주지 않으므로 아래 방법을 쓰세요.",
+            sections = listOf(
+                SheetSection("확인하기", listOf(
+                    SheetItem("기기 사진 선택기 열기", R.drawable.ic_photo_library, "⋮ 메뉴에서 클라우드 미디어 앱 확인") {
+                        photos.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
+                    },
+                )),
+                SheetSection("다른 방법", listOf(
+                    SheetItem("Google 포토 앱 열기", R.drawable.ic_open_in_new, "사진을 열고 공유 → XR Image Viewer") { openGooglePhotosApp() },
+                    SheetItem("Google 계정에서 선택", R.drawable.ic_view_in_ar, "SBS 만들기 원본으로 한 장씩") { openEditor() },
+                    SheetItem("NAS에서 보기", R.drawable.ic_dns, "동기화한 사본을 WebDAV·SMB·DLNA로", opensMore = true) { showNasSources() },
+                )),
+                SheetSection(null, listOf(
+                    SheetItem("기기 진단 정보", R.drawable.ic_description, "문제 보고용 · 복사 가능", opensMore = true) { showCloudMediaDiagnostics() },
+                )),
+            ))
+    }
+
+    private fun showNasSources() {
+        Sheet.show(this, viewerPalette, "NAS", listOf(SheetSection(null, listOf(
+            SheetItem("WebDAV", R.drawable.ic_dns, "HTTPS 주소로 연결", opensMore = true) { nas.open() },
+            SheetItem("SMB·DLNA", R.drawable.ic_lan, "공유 폴더 또는 미디어 서버", opensMore = true) { network.open() },
+        ))))
+    }
+
+    /** Device facts for cloud media support, as copyable text without account or media details. */
+    private fun showCloudMediaDiagnostics() {
+        val report = CloudMediaDiagnostics.collect(this).report(packageManager.getPackageInfo(packageName, 0).versionName ?: "?")
+        val view = text(report, R.dimen.text_caption, viewerPalette.secondary).apply {
+            setTextIsSelectable(true)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundRect(viewerPalette.fill, dp(16).toFloat())
+        }
+        Sheet.show(this, viewerPalette, "기기 진단 정보", content = view, actions = listOf(
+            SheetAction("복사", Emphasis.PRIMARY) {
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("XR Image Viewer 진단", report))
+                android.widget.Toast.makeText(this, "진단 정보를 복사했습니다", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            SheetAction("닫기"),
+        ))
+    }
+
     private fun openGooglePhotosApp() {
-        val launch = listOf("com.google.android.apps.photosxr", "com.google.android.apps.photos")
+        val launch = GOOGLE_PHOTOS_PACKAGES
             .firstNotNullOfOrNull(packageManager::getLaunchIntentForPackage)
         if (launch != null) {
             try {
@@ -425,6 +478,9 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 showVideoOptions()
             })
             if (current != null) add(SheetItem("즐겨찾기 전환", R.drawable.ic_star) { gallery.favorite() })
+            add(SheetItem("기기 진단 정보", R.drawable.ic_description, "클라우드 미디어 지원 확인 · 복사 가능", opensMore = true) {
+                showCloudMediaDiagnostics()
+            })
             add(SheetItem("오픈소스 및 라이선스", R.drawable.ic_description, opensMore = true) { showLicenses() })
         }
         val palette = viewerPalette

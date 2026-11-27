@@ -6,6 +6,13 @@
     <queries>
         <package android:name="com.google.android.apps.photos" />
         <package android:name="com.google.android.apps.photosxr" />
+        <!-- Lets the app tell whether the photo picker and its cloud media settings exist on this device. -->
+        <intent>
+            <action android:name="android.provider.action.PICK_IMAGES" />
+        </intent>
+        <intent>
+            <action android:name="android.provider.action.PICK_IMAGES_SETTINGS" />
+        </intent>
     </queries>
     <application android:label="XR Image Viewer"
         android:usesCleartextTraffic="true"

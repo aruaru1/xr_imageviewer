@@ -23,9 +23,9 @@ internal enum class ViewerAction {
 }
 
 /**
- * Viewer shell. Home is a short launcher; the panel viewer is content-first with a floating glass
+ * Viewer shell. Home is a short launcher; the panel viewer is content-first with a floating translucent
  * toolbar that fades after a few idle seconds (tap the picture to bring it back); Full Space shows a
- * compact glass dock with the spatial controls.
+ * compact translucent dock with the spatial controls.
  */
 internal class ViewerChrome(
     private val context: Context,
@@ -33,7 +33,7 @@ internal class ViewerChrome(
     onSeek: (Int) -> Unit,
 ) {
     private val palette = Palette.viewer(context)
-    private val glass = context.getColor(R.color.viewer_glass)
+    private val glassColor = context.getColor(R.color.viewer_glass)
 
     val root = FrameLayout(context)
     val stage = FrameLayout(context).apply {
@@ -59,7 +59,9 @@ internal class ViewerChrome(
         visibility = View.GONE
     }
 
-    // Home
+    // Home (tiles and the main button are restyled for glass)
+    private val tiles = mutableListOf<View>()
+    private lateinit var homeOpen: android.widget.Button
     private val home = buildHome()
 
     // Panel viewer
@@ -125,7 +127,7 @@ internal class ViewerChrome(
     }
     private val toolbar = context.column().apply {
         setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
-        background = context.roundRect(glass, context.dp(30).toFloat(), palette.separator)
+        background = context.roundRect(glassColor, context.dp(30).toFloat(), palette.separator)
         addView(seek, LinearLayout.LayoutParams(-1, -2).apply {
             marginStart = context.dp(4)
             marginEnd = context.dp(4)
@@ -179,7 +181,7 @@ internal class ViewerChrome(
     private val spaceStatus = FrameLayout(context)
     private val spaceDock = context.column().apply {
         setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(16))
-        background = context.roundRect(glass, context.px(R.dimen.radius_sheet).toFloat(), palette.separator)
+        background = context.roundRect(glassColor, context.px(R.dimen.radius_sheet).toFloat(), palette.separator)
         addView(context.row().apply {
             addView(context.column().apply {
                 addView(spaceTitle)
@@ -204,21 +206,6 @@ internal class ViewerChrome(
     private val hideChrome = Runnable { setChromeVisible(false) }
     private val clearStatus = Runnable { report("") }
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
-
-    init {
-        root.setBackgroundColor(palette.background)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
-        }
-        panelView.addView(stage, FrameLayout.LayoutParams(-1, -1))
-        panelView.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        bottomArea.addView(captions, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = context.dp(12) })
-        bottomArea.addView(toolbar, LinearLayout.LayoutParams(-2, -2))
-        panelView.addView(bottomArea, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        show(null, false, false, false, false)
-    }
 
     fun show(
         mediaTitle: String?,
@@ -281,7 +268,7 @@ internal class ViewerChrome(
             page = nextPage
             root.removeAllViews()
             (status.parent as? ViewGroup)?.removeView(status)
-            root.setBackgroundColor(if (nextPage == Page.SPACE) Color.TRANSPARENT else palette.background)
+            applyPageBackground()
             when (nextPage) {
                 Page.HOME -> {
                     root.addView(home, FrameLayout.LayoutParams(-1, -1))
@@ -293,7 +280,7 @@ internal class ViewerChrome(
                     root.addView(panelView, FrameLayout.LayoutParams(-1, -1))
                     // Above the toolbar, out of the middle of the picture.
                     bottomArea.addView(status, 0, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = context.dp(10) })
-                    status.background = context.roundRect(glass, 999f)
+                    status.background = surface(status, 999f)
                     status.setTextColor(palette.label)
                 }
                 Page.SPACE -> {
@@ -305,8 +292,87 @@ internal class ViewerChrome(
                 }
             }
             setChromeVisible(true)
+            contentChanged()
         }
         keepChrome()
+    }
+
+    // Glass ----------------------------------------------------------------------------------------
+
+    /** True while the app uses the glass theme. */
+    var glass = false
+        private set
+
+    /** What glass surfaces sample: the photo on the panel stage, or the ambient field on Home. */
+    private val stageBackdrop = Backdrop()
+    private val homeBackdrop = Backdrop()
+    private val aurora by lazy { Backdrop.aurora() }
+    private val glassPalette by lazy { Palette.glass(context) }
+
+    /** The backdrop for sheets opened over the current page; none in Full Space. */
+    val sheetBackdrop: Backdrop?
+        get() = when (page) {
+            Page.HOME -> homeBackdrop
+            Page.PANEL -> stageBackdrop
+            else -> null
+        }
+
+    private val captureStage = object : Runnable {
+        override fun run() {
+            if (!glass || page != Page.PANEL) return
+            stageBackdrop.capture(stage)
+            // Video frames change constantly: refresh the small backdrop once a second, not per frame.
+            if (hasVideo) root.postDelayed(this, 1_000)
+        }
+    }
+
+    fun setGlass(enabled: Boolean) {
+        if (glass == enabled) return
+        glass = enabled
+        if (!enabled) stageBackdrop.clear()
+        restyle()
+        contentChanged()
+    }
+
+    /** The picture on the stage changed or moved: refresh the backdrop shortly, after layout settles. */
+    fun contentChanged() {
+        root.removeCallbacks(captureStage)
+        if (glass && page == Page.PANEL) root.postDelayed(captureStage, 150)
+    }
+
+    private fun surface(view: View, radius: Float, backdrop: Backdrop? = stageBackdrop): android.graphics.drawable.Drawable =
+        if (glass) GlassDrawable(view, backdrop, radius, glassPalette.surface)
+        else context.roundRect(glassColor, radius, palette.separator.takeIf { radius < 999f } ?: 0)
+
+    private fun applyPageBackground() {
+        when (page) {
+            Page.SPACE -> root.background = null
+            Page.HOME -> if (glass) {
+                root.background = android.graphics.drawable.BitmapDrawable(context.resources, aurora).apply { setFilterBitmap(true) }
+                homeBackdrop.set(aurora, root)
+            } else root.setBackgroundColor(palette.background)
+            else -> root.setBackgroundColor(palette.background)
+        }
+    }
+
+    private fun restyle() {
+        val p = if (glass) glassPalette else palette
+        applyPageBackground()
+        format.background = if (glass) surface(format, 999f) else context.roundRect(palette.fill, 999f)
+        toolbar.background = surface(toolbar, context.dp(30).toFloat())
+        if (page == Page.PANEL) status.background = surface(status, 999f)
+        spaceDock.background = surface(spaceDock, context.px(R.dimen.radius_sheet).toFloat(), null)
+        val tileRadius = context.px(R.dimen.radius_card).toFloat()
+        for (tile in tiles) tile.background = if (glass) GlassDrawable(tile, homeBackdrop, tileRadius, p.surface)
+            else context.capsuleBackground(palette.copy(fill = palette.surface), Emphasis.PLAIN, tileRadius)
+        homeOpen.applyCapsule(p, Emphasis.PRIMARY, R.drawable.ic_photo_library)
+        space.applyCapsule(p, Emphasis.PRIMARY, R.drawable.ic_fullscreen)
+        returnToEditor.applyCapsule(p, Emphasis.PRIMARY, R.drawable.ic_edit)
+        spaceReturnToEditor.applyCapsule(p, Emphasis.PRIMARY, R.drawable.ic_edit)
+        leaveSpace.applyCapsule(p, Emphasis.TINTED, R.drawable.ic_fullscreen_exit)
+        recenter.applyCapsule(p, Emphasis.PLAIN, R.drawable.ic_center_focus_strong)
+        swapEyes.applyCapsule(p, Emphasis.PLAIN, R.drawable.ic_swap_horiz)
+        root.invalidate()
     }
 
     fun report(message: String) {
@@ -385,9 +451,10 @@ internal class ViewerChrome(
         })
         column.addView(context.text("사진이나 영상을 열어 감상하세요.", R.dimen.text_body, palette.secondary),
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(8) })
-        column.addView(context.capsule("미디어 열기", palette, Emphasis.PRIMARY, R.drawable.ic_photo_library, large = true) {
+        homeOpen = context.capsule("미디어 열기", palette, Emphasis.PRIMARY, R.drawable.ic_photo_library, large = true) {
             onAction(ViewerAction.OPEN)
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(28) })
+        }
+        column.addView(homeOpen, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(28) })
         column.addView(context.row().apply {
             addView(tile(R.drawable.ic_grid_view, "갤러리", "폴더 · 즐겨찾기 · 슬라이드쇼", ViewerAction.GALLERY),
                 LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = context.dp(12) })
@@ -414,6 +481,7 @@ internal class ViewerChrome(
     }
 
     private fun tile(iconId: Int, label: String, caption: String, action: ViewerAction) = context.column().apply {
+        tiles += this
         setPadding(context.dp(18), context.dp(18), context.dp(18), context.dp(18))
         minimumHeight = context.dp(124)
         isClickable = true
@@ -430,5 +498,22 @@ internal class ViewerChrome(
         addView(context.text(caption, R.dimen.text_footnote, palette.secondary).apply { maxLines = 2 },
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(4) })
         setOnClickListener { onAction(action) }
+    }
+
+    // Runs last so every property above, including the glass state, is initialised.
+    init {
+        root.setBackgroundColor(palette.background)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        panelView.addView(stage, FrameLayout.LayoutParams(-1, -1))
+        panelView.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        bottomArea.addView(captions, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = context.dp(12) })
+        bottomArea.addView(toolbar, LinearLayout.LayoutParams(-2, -2))
+        panelView.addView(bottomArea, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) contentChanged() }
+        show(null, false, false, false, false)
     }
 }

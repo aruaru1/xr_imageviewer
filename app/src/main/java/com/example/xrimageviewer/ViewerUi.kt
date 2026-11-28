@@ -21,8 +21,8 @@ internal fun queueNavigation(position: Int, size: Int): Navigation =
  */
 internal data class SpaceControls(val placement: SpacePlacement?, val reversed: Boolean?)
 
-/** Current picture scale and distance in metres for the dock sliders. */
-internal data class SpacePlacement(val scale: Float, val distance: Float)
+/** Current picture scale, distance in metres and zoom inside the picture (null for videos) for the dock. */
+internal data class SpacePlacement(val scale: Float, val distance: Float, val zoom: Float? = null)
 
 internal fun spaceControls(
     inSpace: Boolean,

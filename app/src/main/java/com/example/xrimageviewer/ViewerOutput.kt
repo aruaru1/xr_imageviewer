@@ -67,7 +67,8 @@ internal class ViewerOutput(
         val previous = options
         val shown = media
         if (shown is ViewerMedia.Photo && next is ViewerMedia.Photo && shown !== next && previous == normalized &&
-            normalized.inSpace && presenter?.redraw(next.bitmap, normalized.presentation, normalized.swap) == true
+            normalized.inSpace && presenter?.redraw(zoomedBitmap(next.bitmap, normalized), normalized.presentation,
+                normalized.swap) == true
         ) {
             media = next
             return
@@ -85,6 +86,7 @@ internal class ViewerOutput(
         clear()
         media = next
         options = normalized
+        zoomState = ZoomState()
         try {
             if (normalized.inSpace) {
                 val target = spatialPresenter(normalized)
@@ -113,6 +115,53 @@ internal class ViewerOutput(
         presenter?.recenter(pose)
     }
 
+    /** Zoom inside the current flat picture in Full Space; see [ZoomState]. */
+    var zoomState = ZoomState()
+        private set
+    private var zoomBuffer: Bitmap? = null
+
+    /** The presenter's flat picture size in metres, for turning hand movement into panning. */
+    fun pictureSize() = presenter?.pictureSize()
+
+    /** Shows [state] for the current photo in Full Space; returns false when zoom does not apply. */
+    fun zoom(state: ZoomState): Boolean {
+        val photo = media as? ViewerMedia.Photo ?: return false
+        val current = options ?: return false
+        if (!current.inSpace || current.presentation.projection != Projection.FLAT) return false
+        val target = presenter ?: return false
+        zoomState = state.clamped()
+        return target.redraw(zoomedBitmap(photo.bitmap, current), current.presentation, current.swap)
+    }
+
+    /**
+     * [source] with every eye cropped to [zoomState] and scaled back to the eye's size, so both eyes show the
+     * same part and the stereo depth is kept. Reuses one buffer of the source's size.
+     */
+    private fun zoomedBitmap(source: Bitmap, options: ViewerRenderOptions): Bitmap {
+        val state = zoomState
+        if (!state.zoomed) return source
+        val buffer = zoomBuffer?.takeIf { it.width == source.width && it.height == source.height && !it.isRecycled }
+            ?: Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888).also { zoomBuffer = it }
+        val canvas = android.graphics.Canvas(buffer)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        val layout = options.presentation.layout
+        val eyes = when {
+            layout.horizontal -> 2 to 1
+            layout.vertical -> 1 to 2
+            else -> 1 to 1
+        }
+        val eyeWidth = source.width / eyes.first
+        val eyeHeight = source.height / eyes.second
+        for (eye in 0 until eyes.first * eyes.second) {
+            val ox = if (eyes.first == 2) eye * eyeWidth else 0
+            val oy = if (eyes.second == 2) eye * eyeHeight else 0
+            val crop = state.crop(eyeWidth, eyeHeight)
+            canvas.drawBitmap(source, android.graphics.Rect(ox + crop[0], oy + crop[1], ox + crop[2], oy + crop[3]),
+                android.graphics.Rect(ox, oy, ox + eyeWidth, oy + eyeHeight), paint)
+        }
+        return buffer
+    }
+
     /** Re-applies the placement for the current options, for example after the dock was laid out. */
     fun replace() {
         val current = options ?: return
@@ -127,6 +176,7 @@ internal class ViewerOutput(
         presenter = null
         media = null
         options = null
+        zoomState = ZoomState()
         stage.removeAllViews()
     }
 

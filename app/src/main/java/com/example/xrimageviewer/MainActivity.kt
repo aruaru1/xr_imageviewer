@@ -176,6 +176,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             }
         }
         output = ViewerOutput(chrome.stage, ::createSpatialPresenter, ::spatialPose)
+        gallery.openMenu = ::showSources
+        chrome.onSpaceZoom = { value -> applyZoom(output.zoomState.copy(zoom = value).clamped()) }
         if (savedInstanceState == null) java.io.File(cacheDir, "google-photos").deleteRecursively()
         chrome.onSpacePlacement = { scale, distance -> setSpacePlacement(scale, distance) }
         chrome.onSpaceDockMoved = { output.replace() }
@@ -262,7 +264,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     private fun handleViewerAction(action: ViewerAction) {
         when (action) {
             ViewerAction.OPEN -> showSources()
-            ViewerAction.GALLERY -> gallery.show(back = null)
+            ViewerAction.GALLERY -> gallery.showRecents()
             ViewerAction.MAKE_STEREO -> openEditor()
             ViewerAction.PREVIOUS -> gallery.step(-1)
             ViewerAction.NEXT -> gallery.step(1)
@@ -313,6 +315,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             spaceScale = SpaceLayout.DEFAULT_SCALE
             spaceDistance = null
             getPreferences(0).edit().remove(SpaceLayout.SCALE_KEY).remove(SpaceLayout.DISTANCE_KEY).apply()
+            zoomGesture.reset()
+            applyZoom(ZoomState())
             showOutput()
             output.replace()
         }
@@ -331,24 +335,20 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         showOutput()
     }
 
+    /** The one "열기" menu: where to open from, collections, slideshow, ZIP and SBS making. */
     private fun showSources() {
-        Sheet.show(this, viewerPalette, "미디어 열기", listOf(
-            SheetSection("이 기기", listOf(
-                SheetItem("기기 사진 선택기", R.drawable.ic_photo_library, "사진과 영상") {
-                    photos.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
-                },
-                SheetItem("파일·디스크", R.drawable.ic_folder_open, "문서 공급자와 외부 저장소") {
-                    files.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
-                },
-                SheetItem("갤러리·폴더", R.drawable.ic_grid_view, "폴더 · 즐겨찾기 · 슬라이드쇼", opensMore = true) { gallery.show(back = ::showSources) },
-            )),
+        Sheet.show(this, viewerPalette, "열기", listOf(
+            SheetSection("이 기기", gallery.openItems()),
             SheetSection("클라우드", listOf(
-                SheetItem("Google 포토", R.drawable.ic_cloud, "클라우드 미디어와 SBS 원본", opensMore = true) { showGooglePhotosSources() },
+                SheetItem("Google 포토", R.drawable.ic_cloud, "가져와 보기 · 앱 공유 · SBS 원본", opensMore = true) { showGooglePhotosSources() },
             )),
             SheetSection("NAS", listOf(
                 SheetItem("WebDAV", R.drawable.ic_dns, "HTTPS 주소로 연결", opensMore = true) { nas.open(back = ::showSources) },
                 SheetItem("SMB·DLNA", R.drawable.ic_lan, "공유 폴더 또는 미디어 서버", opensMore = true) { network.open(back = ::showSources) },
             )),
+            SheetSection("모음", gallery.collectionItems()),
+            SheetSection("슬라이드쇼", gallery.slideshowItems()),
+            SheetSection("ZIP", gallery.archiveItems()),
             SheetSection("만들기", listOf(
                 SheetItem("SBS 사진 만들기", R.drawable.ic_view_in_ar, "두 장의 사진으로 입체 사진") { openEditor() },
             )),
@@ -599,6 +599,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 showVideoOptions()
             })
             if (current != null) add(SheetItem("즐겨찾기 전환", R.drawable.ic_star) { gallery.favorite() })
+            if (gallery.isSlideshowActive()) add(gallery.slideshowToggle())
             gallery.currentFile()?.takeIf { it.path.contains("/google-photos/") }?.let { file ->
                 add(SheetItem("기기에 저장", R.drawable.ic_download, "Google 포토에서 가져온 사본을 사진 폴더에 보관") {
                     saveImportedPhoto(file)
@@ -722,14 +723,47 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         val activeScene = requireNotNull(scene)
         return if (options.follow) {
             followPose = null
-            StereoPresenter(session, activeScene.activitySpace, headFollowPose(FollowMode.INSTANT) ?: viewerPose())
+            StereoPresenter(session, activeScene.activitySpace, headFollowPose(FollowMode.INSTANT) ?: viewerPose(),
+                onInput = ::onPictureInput)
         } else if (options.presentation.projection == Projection.FLAT) {
             StereoPresenter(session, activeScene.mainPanelEntity, fixedPicturePose(options), bottomAnchored = true,
-                onResized = { scale -> setSpacePlacement(scale, null) })
+                onResized = { scale -> setSpacePlacement(scale, null) }, onInput = ::onPictureInput)
         } else {
             val pose = panoramaPose ?: viewerPose().also { panoramaPose = it }
             StereoPresenter(session, activeScene.activitySpace, pose)
         }
+    }
+
+    private val zoomGesture = ZoomGesture()
+
+    /** Hands, controllers or the mouse on a flat picture: two-hand zoom, one-hand drag to pan, double press reset. */
+    private fun onPictureInput(event: androidx.xr.scenecore.InputEvent) {
+        val action = when (event.action) {
+            androidx.xr.scenecore.InputEvent.Action.DOWN -> ZoomGesture.Action.DOWN
+            androidx.xr.scenecore.InputEvent.Action.MOVE -> ZoomGesture.Action.MOVE
+            androidx.xr.scenecore.InputEvent.Action.UP -> ZoomGesture.Action.UP
+            androidx.xr.scenecore.InputEvent.Action.CANCEL -> ZoomGesture.Action.CANCEL
+            else -> return
+        }
+        val pointer = when (event.pointerType) {
+            androidx.xr.scenecore.InputEvent.Pointer.LEFT -> 1
+            androidx.xr.scenecore.InputEvent.Pointer.RIGHT -> 2
+            else -> 0
+        }
+        val size = output.pictureSize() ?: return
+        val direction = event.direction.toNormalized()
+        // Yaw and pitch of the pointing ray, so a drag reads the same whichever way the viewer faces.
+        val yaw = kotlin.math.atan2(direction.x, -direction.z)
+        val pitch = kotlin.math.asin(direction.y.coerceIn(-1f, 1f))
+        val origin = event.origin
+        val next = zoomGesture.onEvent(output.zoomState, pointer, action, floatArrayOf(origin.x, origin.y, origin.z),
+            floatArrayOf(yaw, pitch, 0f), shownDistance(followActive(followMode, wantsSpatial, projectionMode) && tracking),
+            size.width, size.height) ?: return
+        runOnUiThread { applyZoom(next) }
+    }
+
+    private fun applyZoom(state: ZoomState) {
+        if (output.zoom(state)) chrome.showZoom(output.zoomState.zoom)
     }
 
     /** Where flat content goes for [options]; followed content is placed by the follow loop instead. */
@@ -1044,7 +1078,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             detection + formatLabel + projectionLabel, editingPair = pairPreviewDialog != null,
             navigation = gallery.navigation(),
             spaceControls = spaceControls(inSpace, projectionMode, current is ViewerMedia.Photo, layout, reversed,
-                SpacePlacement(spaceScale, shownDistance(request.follow))))
+                SpacePlacement(spaceScale, shownDistance(request.follow),
+                    output.zoomState.zoom.takeIf { current is ViewerMedia.Photo })))
         chrome.contentChanged()
         video?.let(::updateTransport)
     }

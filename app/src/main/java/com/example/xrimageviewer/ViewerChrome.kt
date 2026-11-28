@@ -19,7 +19,7 @@ import androidx.core.view.WindowInsetsCompat
 
 internal enum class ViewerAction {
     OPEN, GALLERY, MAKE_STEREO, SPACE, SETTINGS, PREVIOUS, NEXT, PLAY, RETURN_TO_EDITOR,
-    RECENTER, SWAP_EYES,
+    RECENTER, SWAP_EYES, CLOSE,
 }
 
 /**
@@ -76,7 +76,10 @@ internal class ViewerChrome(
         setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
         background = context.roundRect(palette.fill, 999f)
     }
+    private val closeButton = tool(R.drawable.ic_chevron_left, "뒤로", ViewerAction.CLOSE)
     private val topBar = context.row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(closeButton, LinearLayout.LayoutParams(context.dp(48), context.dp(48)).apply { marginEnd = context.dp(4) })
         setPadding(context.dp(20), context.dp(14), context.dp(20), context.dp(28))
         background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(context.getColor(R.color.viewer_scrim), Color.TRANSPARENT))
@@ -152,6 +155,9 @@ internal class ViewerChrome(
     private val spacePlay = tool(R.drawable.ic_play_arrow, "재생", ViewerAction.PLAY)
     private val spaceNext = tool(R.drawable.ic_skip_next, "다음 항목", ViewerAction.NEXT)
     private val spaceSettings = tool(R.drawable.ic_tune, "보기 설정", ViewerAction.SETTINGS)
+    /** Each dock slider's change handler, so the −/+ steps report changes like a drag. Declared before the sliders. */
+    private val sliderChanges = mutableMapOf<SeekBar, (Int) -> Unit>()
+
     /** Picture scale or distance chosen on the dock; the other value is null. */
     var onSpacePlacement: (scale: Float?, distance: Float?) -> Unit = { _, _ -> }
 
@@ -194,10 +200,8 @@ internal class ViewerChrome(
         contentDescription = description
         max = steps
         keyProgressIncrement = 1
-        minimumHeight = context.dp(40)
-        progressTintList = android.content.res.ColorStateList.valueOf(palette.label)
-        thumbTintList = progressTintList
-        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(palette.tertiary)
+        styleLarge(palette)
+        sliderChanges[this] = changed
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(seekBar: SeekBar) = keepChrome()
             override fun onStopTrackingTouch(seekBar: SeekBar) = keepChrome()
@@ -210,7 +214,10 @@ internal class ViewerChrome(
     private fun placementRow(label: TextView, value: TextView, slider: SeekBar) = context.row().apply {
         gravity = Gravity.CENTER_VERTICAL
         addView(label, LinearLayout.LayoutParams(context.dp(36), -2))
-        addView(slider, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(context.stepperRow(slider, palette, slider.contentDescription.toString()) { progress ->
+            sliderChanges[slider]?.invoke(progress)
+            keepChrome()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
         addView(value.apply { gravity = Gravity.END }, LinearLayout.LayoutParams(context.dp(52), -2))
     }
     private val recenter = context.capsule("중심 맞추기", palette, Emphasis.PLAIN, R.drawable.ic_center_focus_strong) {
@@ -243,11 +250,37 @@ internal class ViewerChrome(
     /** Holds the SBS editor's fine-adjust sliders while a pair is previewed in Full Space. */
     private val pairAdjust = FrameLayout(context).apply { visibility = View.GONE }
 
+    /** While the fine-adjust sliders are open, size, distance and zoom step aside so the dock fits the panel. */
+    private var pairAdjustOpen = false
+
     /** Shows [panel] (from the SBS editor) in the Full Space dock, or removes it with null. */
     fun setPairAdjust(panel: View?) {
         pairAdjust.removeAllViews()
-        panel?.let { pairAdjust.addView(it, FrameLayout.LayoutParams(-1, -2)) }
         pairAdjust.visibility = if (panel == null) View.GONE else View.VISIBLE
+        pairAdjustOpen = false
+        applyPairAdjustRoom()
+        if (panel == null) return
+        // Collapsed by default so the dock stays short enough to sit under the picture.
+        panel.visibility = View.GONE
+        lateinit var toggle: TextView
+        toggle = context.capsule("세부 조정 열기", palette, Emphasis.PLAIN, R.drawable.ic_tune) {
+            val opening = panel.visibility != View.VISIBLE
+            panel.visibility = if (opening) View.VISIBLE else View.GONE
+            toggle.text = if (opening) "세부 조정 닫기" else "세부 조정 열기"
+            pairAdjustOpen = opening
+            applyPairAdjustRoom()
+        }
+        pairAdjust.addView(context.column().apply {
+            addView(toggle, LinearLayout.LayoutParams(-1, -2))
+            addView(panel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+        }, FrameLayout.LayoutParams(-1, -2))
+    }
+
+    private var placementShown = false
+
+    private fun applyPairAdjustRoom() {
+        spaceSizeGroup.visibility = if (placementShown && !pairAdjustOpen) View.VISIBLE else View.GONE
+        spaceTools.visibility = if (recenter.visibility == View.VISIBLE && !pairAdjustOpen) View.VISIBLE else View.GONE
     }
 
     /** Top edge of the Full Space dock inside the panel, in pixels; null until it is laid out. */
@@ -328,7 +361,7 @@ internal class ViewerChrome(
         // Full Space dock
         // The SBS preview keeps size and distance; eye order is changed in the editor instead.
         val tools = spaceControls.takeIf { inSpace }
-        spaceSizeGroup.visibility = if (tools?.placement == null) View.GONE else View.VISIBLE
+        placementShown = tools?.placement != null
         tools?.placement?.let { placement ->
             size.progress = SpaceLayout.scaleToProgress(placement.scale)
             sizeValue.text = SpaceLayout.scaleLabel(placement.scale)
@@ -342,7 +375,7 @@ internal class ViewerChrome(
         recenter.visibility = if (tools == null) View.GONE else View.VISIBLE
         swapEyes.visibility = if (tools?.reversed == null || editingPair) View.GONE else View.VISIBLE
         swapEyes.text = if (tools?.reversed == true) "눈 순서 복원" else "눈 순서 전환"
-        spaceTools.visibility = recenter.visibility
+        applyPairAdjustRoom()
         spaceReturnToEditor.visibility = if (editingPair) View.VISIBLE else View.GONE
 
         val nextPage = when {
@@ -500,11 +533,7 @@ internal class ViewerChrome(
         seek.progressTintList = android.content.res.ColorStateList.valueOf(p.label)
         seek.thumbTintList = seek.progressTintList
         seek.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.tertiary)
-        for (slider in listOf(size, distance, zoom)) {
-            slider.progressTintList = android.content.res.ColorStateList.valueOf(p.label)
-            slider.thumbTintList = slider.progressTintList
-            slider.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.tertiary)
-        }
+        for (slider in listOf(size, distance, zoom)) slider.styleLarge(p)
         status.setTextColor(if (page == Page.PANEL) p.label else p.secondary)
         format.background = if (glass) surface(format, 999f, style = GlassStyle.LABEL, onTone = { light ->
             format.setTextColor(if (light) 0xFF15181D.toInt() else palette.label)

@@ -82,14 +82,28 @@ internal class GalleryController(
         select(uris, false)
     }
     private val filesPicker = activity.registerForActivityResult(Contracts.OpenMultipleDocuments()) { uris ->
-        select(uris, true)
+        val (zips, media) = uris.partition { isZip(it) }
+        zips.firstOrNull()?.let(::importZip)
+        if (media.isNotEmpty()) select(media, true)
     }
-    private val zipPicker = activity.registerForActivityResult(Contracts.OpenDocument()) { uri ->
-        if (uri != null) load("ZIP 가져오는 중…") {
+
+    private fun isZip(uri: Uri): Boolean {
+        val type = resolver.getType(uri)
+        if (type == "application/zip" || type == "application/x-zip-compressed") return true
+        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        return name?.endsWith(".zip", ignoreCase = true) == true
+    }
+
+    private fun importZip(uri: Uri) {
+        load("ZIP 가져오는 중…") {
             val folder = importGalleryZip(resolver, uri, importedRoot)
             val entries = importedEntries(folder)
             withContext(Dispatchers.Main) { showEntries("가져온 갤러리", entries) }
         }
+    }
+    private val zipPicker = activity.registerForActivityResult(Contracts.OpenDocument()) { uri ->
+        if (uri != null) importZip(uri)
     }
     private val audioPicker = activity.registerForActivityResult(Contracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -106,11 +120,15 @@ internal class GalleryController(
     fun openItems(): List<SheetItem> {
         val folder = settings.getString("folder", null)?.let(Uri::parse)
         return buildList {
-            add(SheetItem("사진 선택기", R.drawable.ic_photo_library, "사진과 영상 · 여러 장 선택 가능") {
-                photoPicker.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
+            val mediaOnly = settings.getBoolean(MEDIA_ONLY_KEY, true)
+            add(SheetItem("기기에서 열기", R.drawable.ic_folder_open,
+                if (mediaOnly) "파일 앱 · 사진·영상·ZIP · 여러 개 선택 가능" else "파일 앱 · 모든 파일 · 여러 개 선택 가능") {
+                filesPicker.launch(deviceOpenTypes(mediaOnly))
             })
-            add(SheetItem("파일·디스크", R.drawable.ic_description, "문서 공급자와 외부 저장소 · 여러 개 선택 가능") {
-                filesPicker.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
+            add(SheetItem("미디어만 보기", R.drawable.ic_tune, "기기에서 열기에서 사진·영상·ZIP만 표시",
+                trailing = if (mediaOnly) "켜짐" else "꺼짐") {
+                settings.edit().putBoolean(MEDIA_ONLY_KEY, !mediaOnly).apply()
+                openMenu()
             })
             add(SheetItem("폴더 열기", R.drawable.ic_folder_open, "폴더를 기억해 다음에 바로 열기") {
                 folderPicker.launch(folder)
@@ -596,3 +614,10 @@ internal fun mediaMime(name: String, supplied: String?): String? {
         }
     }
 }
+
+private const val MEDIA_ONLY_KEY = "device_open_media_only"
+
+/** MIME filter for "기기에서 열기": photos, videos and ZIP galleries, or every file. */
+internal fun deviceOpenTypes(mediaOnly: Boolean): Array<String> =
+    if (mediaOnly) arrayOf("image/*", "video/*", "application/zip", "application/x-zip-compressed")
+    else arrayOf("*/*")

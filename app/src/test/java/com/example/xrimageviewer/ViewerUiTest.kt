@@ -9,6 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ViewerUiTest {
+    private val placement1 = SpacePlacement(1f, 1.4f)
+    private val placement2 = SpacePlacement(2.5f, 3f)
+
     @Test
     fun singleItemOrNoQueueHidesPreviousAndNext() {
         assertEquals(Navigation.NONE, queueNavigation(-1, 0))
@@ -25,19 +28,19 @@ class ViewerUiTest {
 
     @Test
     fun spaceControlsOnlyInFullSpace() {
-        assertNull(spaceControls(false, Projection.FLAT, true, StereoLayout.SBS_FULL, false, 1))
+        assertNull(spaceControls(false, Projection.FLAT, true, StereoLayout.SBS_FULL, false, placement1))
     }
 
     @Test
     fun flatStereoPhotoGetsSizeAndEyeOrder() {
-        assertEquals(SpaceControls(2, true), spaceControls(true, Projection.FLAT, true, StereoLayout.SBS_FULL, true, 2))
+        assertEquals(SpaceControls(placement2, true), spaceControls(true, Projection.FLAT, true, StereoLayout.SBS_FULL, true, placement2))
     }
 
     @Test
     fun panoramaHasNoSizeAndVideoOr2dHasNoEyeOrder() {
-        assertEquals(SpaceControls(null, false), spaceControls(true, Projection.VR180, true, StereoLayout.SBS_FULL, false, 1))
-        assertEquals(SpaceControls(1, null), spaceControls(true, Projection.FLAT, false, StereoLayout.SBS_FULL, false, 1))
-        assertEquals(SpaceControls(1, null), spaceControls(true, Projection.FLAT, true, StereoLayout.MONO, false, 1))
+        assertEquals(SpaceControls(null, false), spaceControls(true, Projection.VR180, true, StereoLayout.SBS_FULL, false, placement1))
+        assertEquals(SpaceControls(placement1, null), spaceControls(true, Projection.FLAT, false, StereoLayout.SBS_FULL, false, placement1))
+        assertEquals(SpaceControls(placement1, null), spaceControls(true, Projection.FLAT, true, StereoLayout.MONO, false, placement1))
     }
 
     @Test

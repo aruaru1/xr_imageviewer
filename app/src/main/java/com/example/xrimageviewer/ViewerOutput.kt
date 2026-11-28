@@ -28,21 +28,30 @@ internal data class ViewerRenderOptions(
     val scale: Float,
     /** Flat content in Full Space re-placed in front of the head (see [FollowMode]). */
     val follow: Boolean = false,
+    /** Metres from the viewer for flat content in Full Space; null keeps the default placement. */
+    val distance: Float? = null,
 ) {
-    fun forContent(photo: Boolean) = copy(
-        follow = follow && inSpace && presentation.projection == Projection.FLAT,
-        swap = swap && photo && presentation.layout != StereoLayout.MONO,
-        scale = if (inSpace && presentation.projection == Projection.FLAT) scale else 1f,
-    )
+    fun forContent(photo: Boolean): ViewerRenderOptions {
+        val flatInSpace = inSpace && presentation.projection == Projection.FLAT
+        return copy(
+            follow = follow && flatInSpace,
+            swap = swap && photo && presentation.layout != StereoLayout.MONO,
+            scale = if (flatInSpace) scale else 1f,
+            distance = distance.takeIf { flatInSpace },
+        )
+    }
 
-    fun changesOnlyScale(previous: ViewerRenderOptions) =
-        inSpace && scale != previous.scale && copy(scale = previous.scale) == previous
+    /** Size or distance changed but nothing that needs a new surface. */
+    fun changesOnlyPlacement(previous: ViewerRenderOptions) =
+        inSpace && this != previous && copy(scale = previous.scale, distance = previous.distance) == previous
 }
 
 /** Owns only the attached output. The caller owns the player and XR session. */
 internal class ViewerOutput(
     private val stage: FrameLayout,
     private val spatialPresenter: (ViewerRenderOptions) -> StereoPresenter,
+    /** Where flat content should sit for these options; null leaves the current pose. */
+    private val spatialPose: (ViewerRenderOptions) -> Pose? = { null },
 ) {
     private var media: ViewerMedia? = null
     private var options: ViewerRenderOptions? = null
@@ -58,9 +67,10 @@ internal class ViewerOutput(
         val previous = options
         if (media === next && previous != null) {
             if (previous == normalized) return
-            if (normalized.changesOnlyScale(previous)) {
-                presenter?.resize(normalized.scale)
+            if (normalized.changesOnlyPlacement(previous)) {
                 options = normalized
+                presenter?.resize(normalized.scale)
+                spatialPose(normalized)?.let { presenter?.recenter(it) }
                 return
             }
         }
@@ -94,6 +104,12 @@ internal class ViewerOutput(
 
     fun recenter(pose: Pose) {
         presenter?.recenter(pose)
+    }
+
+    /** Re-applies the placement for the current options, for example after the dock was laid out. */
+    fun replace() {
+        val current = options ?: return
+        if (current.inSpace) spatialPose(current)?.let { presenter?.recenter(it) }
     }
 
     fun clear() {

@@ -99,7 +99,11 @@ internal class GalleryController(
         }
     }
 
-    fun show() {
+    /** Where ‹ on the gallery sheet returns to; kept so lists opened from the gallery can come back to it. */
+    private var galleryBack: (() -> Unit)? = null
+
+    fun show(back: (() -> Unit)? = galleryBack) {
+        galleryBack = back
         val folder = settings.getString("folder", null)?.let(Uri::parse)
         val open = buildList {
             add(SheetItem("미디어 폴더 선택", R.drawable.ic_folder_open, "폴더를 기억해 다음에 바로 열기") {
@@ -149,7 +153,7 @@ internal class GalleryController(
         Sheet.show(activity, palette, "갤러리", listOf(
             SheetSection("열기", open), SheetSection("모음", collections),
             SheetSection("슬라이드쇼", show), SheetSection("ZIP", archive),
-        ))
+        ), back = back)
     }
 
     fun adoptSingle(uri: Uri, durable: Boolean = false) {
@@ -464,6 +468,7 @@ internal class GalleryController(
         }
         if (entries.isNotEmpty()) dialogBuilder.setNeutralButton("슬라이드쇼") { _, _ -> start(entries, 0, true) }
         if (up != null) dialogBuilder.setNegativeButton("상위 폴더") { _, _ -> up() }
+        else dialogBuilder.setNegativeButton("‹ 갤러리") { _, _ -> show() }
         val dialog = dialogBuilder.create()
         list.setOnItemClickListener { _, _, index, _ ->
             dialog.dismiss()

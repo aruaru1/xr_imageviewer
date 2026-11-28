@@ -16,10 +16,13 @@ internal fun queueNavigation(position: Int, size: Int): Navigation =
 
 /**
  * Controls shown directly on the Full Space dock instead of only inside the viewing settings.
- * `sizeIndex` is null when the size cannot change (panoramas fill the sphere); `reversed` is null when
- * the eye order cannot be swapped (2D content and videos use the container's order).
+ * `placement` is null when size and distance cannot change (panoramas fill the sphere); `reversed` is null
+ * when the eye order cannot be swapped (2D content and videos use the container's order).
  */
-internal data class SpaceControls(val sizeIndex: Int?, val reversed: Boolean?)
+internal data class SpaceControls(val placement: SpacePlacement?, val reversed: Boolean?)
+
+/** Current picture scale and distance in metres for the dock sliders. */
+internal data class SpacePlacement(val scale: Float, val distance: Float)
 
 internal fun spaceControls(
     inSpace: Boolean,
@@ -27,9 +30,9 @@ internal fun spaceControls(
     photo: Boolean,
     layout: StereoLayout,
     reversed: Boolean,
-    sizeIndex: Int,
+    placement: SpacePlacement,
 ): SpaceControls? = if (!inSpace) null else SpaceControls(
-    sizeIndex.takeIf { projection == Projection.FLAT },
+    placement.takeIf { projection == Projection.FLAT },
     reversed.takeIf { photo && layout != StereoLayout.MONO },
 )
 

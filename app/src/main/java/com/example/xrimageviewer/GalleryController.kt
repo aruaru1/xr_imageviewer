@@ -99,62 +99,66 @@ internal class GalleryController(
         }
     }
 
-    /** Where ‹ on the gallery sheet returns to; kept so lists opened from the gallery can come back to it. */
-    private var galleryBack: (() -> Unit)? = null
+    /** Reopens the app's "열기" menu, so lists opened from it can return there. */
+    var openMenu: () -> Unit = {}
 
-    fun show(back: (() -> Unit)? = galleryBack) {
-        galleryBack = back
+    /** Opening items for the "이 기기" section of the "열기" menu: several photos or files at once, folders. */
+    fun openItems(): List<SheetItem> {
         val folder = settings.getString("folder", null)?.let(Uri::parse)
-        val open = buildList {
-            add(SheetItem("미디어 폴더 선택", R.drawable.ic_folder_open, "폴더를 기억해 다음에 바로 열기") {
+        return buildList {
+            add(SheetItem("사진 선택기", R.drawable.ic_photo_library, "사진과 영상 · 여러 장 선택 가능") {
+                photoPicker.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
+            })
+            add(SheetItem("파일·디스크", R.drawable.ic_description, "문서 공급자와 외부 저장소 · 여러 개 선택 가능") {
+                filesPicker.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
+            })
+            add(SheetItem("폴더 열기", R.drawable.ic_folder_open, "폴더를 기억해 다음에 바로 열기") {
                 folderPicker.launch(folder)
             })
             if (folder != null) add(SheetItem("마지막 폴더 열기", R.drawable.ic_folder, opensMore = true) {
                 showFolder(folder, listOf(DocumentsContract.getTreeDocumentId(folder)))
             })
-            add(SheetItem("사진 앱에서 여러 항목 선택", R.drawable.ic_photo_library) {
-                photoPicker.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageAndVideo))
-            })
-            add(SheetItem("여러 파일 선택", R.drawable.ic_description) {
-                filesPicker.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
-            })
         }
-        val collections = listOf(
-            SheetItem("즐겨찾기", R.drawable.ic_star, opensMore = true) { showEntries("즐겨찾기", favorites.filter(::stillAccessible)) },
-            SheetItem("최근 본 항목", R.drawable.ic_history, opensMore = true) {
-                showEntries("최근 본 항목", recents.filter(::stillAccessible), keepOrder = true)
-            },
-            SheetItem("현재 재생 순서", R.drawable.ic_playlist_play, trailing = queue.size.takeIf { it > 0 }?.let { "${it}개" },
-                opensMore = true) { showEntries("현재 재생 순서", queue, keepOrder = true) },
-        )
-        val show = buildList {
-            add(SheetItem(if (slideshow) "슬라이드쇼 종료" else "슬라이드쇼 시작", R.drawable.ic_slideshow) {
-                if (slideshow) stopSlideshow() else if (queue.isNotEmpty()) playAt(position.coerceAtLeast(0), true)
-                else report("슬라이드쇼에 사용할 항목을 먼저 여세요.")
-            })
-            add(SheetItem("사진 표시 시간", R.drawable.ic_timer, trailing = "${slideSeconds}초") { chooseInterval() })
-            add(SheetItem("배경 음악 선택", R.drawable.ic_music_note) { audioPicker.launch(arrayOf("audio/*")) })
-            if (music.hasSelection) add(SheetItem("배경 음악 끄기", R.drawable.ic_music_off) {
-                music.select(null)
-                report("배경 음악을 껐습니다.")
-            })
-        }
-        val archive = listOf(
-            SheetItem("ZIP 갤러리 가져오기", R.drawable.ic_folder_zip) {
-                zipPicker.launch(arrayOf("application/zip", "application/octet-stream"))
-            },
-            SheetItem("가져온 갤러리", R.drawable.ic_inventory_2, opensMore = true) {
-                load("가져온 파일 확인 중…") {
-                    val entries = importedEntries(importedRoot)
-                    withContext(Dispatchers.Main) { showEntries("가져온 갤러리", entries) }
-                }
-            },
-        )
-        Sheet.show(activity, palette, "갤러리", listOf(
-            SheetSection("열기", open), SheetSection("모음", collections),
-            SheetSection("슬라이드쇼", show), SheetSection("ZIP", archive),
-        ), back = back)
     }
+
+    /** The recently viewed list, for the home screen shortcut. */
+    fun showRecents() = showEntries("최근 본 항목", recents.filter(::stillAccessible), keepOrder = true)
+
+    fun collectionItems(): List<SheetItem> = listOf(
+        SheetItem("즐겨찾기", R.drawable.ic_star, opensMore = true) { showEntries("즐겨찾기", favorites.filter(::stillAccessible)) },
+        SheetItem("최근 본 항목", R.drawable.ic_history, opensMore = true) {
+            showEntries("최근 본 항목", recents.filter(::stillAccessible), keepOrder = true)
+        },
+        SheetItem("현재 재생 순서", R.drawable.ic_playlist_play, trailing = queue.size.takeIf { it > 0 }?.let { "${it}개" },
+            opensMore = true) { showEntries("현재 재생 순서", queue, keepOrder = true) },
+    )
+
+    fun slideshowItems(): List<SheetItem> = buildList {
+        add(slideshowToggle())
+        add(SheetItem("사진 표시 시간", R.drawable.ic_timer, trailing = "${slideSeconds}초") { chooseInterval() })
+        add(SheetItem("배경 음악 선택", R.drawable.ic_music_note) { audioPicker.launch(arrayOf("audio/*")) })
+        if (music.hasSelection) add(SheetItem("배경 음악 끄기", R.drawable.ic_music_off) {
+            music.select(null)
+            report("배경 음악을 껐습니다.")
+        })
+    }
+
+    fun slideshowToggle() = SheetItem(if (slideshow) "슬라이드쇼 종료" else "슬라이드쇼 시작", R.drawable.ic_slideshow) {
+        if (slideshow) stopSlideshow() else if (queue.isNotEmpty()) playAt(position.coerceAtLeast(0), true)
+        else report("슬라이드쇼에 사용할 항목을 먼저 여세요.")
+    }
+
+    fun archiveItems(): List<SheetItem> = listOf(
+        SheetItem("ZIP 갤러리 가져오기", R.drawable.ic_folder_zip) {
+            zipPicker.launch(arrayOf("application/zip", "application/octet-stream"))
+        },
+        SheetItem("가져온 갤러리", R.drawable.ic_inventory_2, opensMore = true) {
+            load("가져온 파일 확인 중…") {
+                val entries = importedEntries(importedRoot)
+                withContext(Dispatchers.Main) { showEntries("가져온 갤러리", entries) }
+            }
+        },
+    )
 
     fun adoptSingle(uri: Uri, durable: Boolean = false) {
         load("파일 확인 중…") {
@@ -471,7 +475,7 @@ internal class GalleryController(
         }
         if (entries.isNotEmpty()) dialogBuilder.setNeutralButton("슬라이드쇼") { _, _ -> start(entries, 0, true) }
         if (up != null) dialogBuilder.setNegativeButton("상위 폴더") { _, _ -> up() }
-        else dialogBuilder.setNegativeButton("‹ 갤러리") { _, _ -> show() }
+        else dialogBuilder.setNegativeButton("‹ 열기") { _, _ -> openMenu() }
         val dialog = dialogBuilder.create()
         list.setOnItemClickListener { _, _, index, _ ->
             dialog.dismiss()

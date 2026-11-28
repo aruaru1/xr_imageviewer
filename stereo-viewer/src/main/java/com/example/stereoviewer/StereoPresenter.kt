@@ -15,6 +15,8 @@ import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.ExperimentalSurfaceEntityPixelDimensionsApi
+import androidx.xr.scenecore.InputEvent
+import androidx.xr.scenecore.InteractableComponent
 import androidx.xr.scenecore.ResizableComponent
 import androidx.xr.scenecore.ResizeEvent
 import androidx.xr.scenecore.SurfaceEntity
@@ -35,6 +37,8 @@ class StereoPresenter(
     private var pose: Pose,
     private val bottomAnchored: Boolean = false,
     private val onResized: ((Float) -> Unit)? = null,
+    /** Hand, controller or mouse input on a flat picture, for example to zoom and pan inside it. */
+    private val onInput: ((InputEvent) -> Unit)? = null,
 ) : AutoCloseable {
     private var entity: SurfaceEntity? = null
     private var player: Player? = null
@@ -142,6 +146,9 @@ class StereoPresenter(
         place()
     }
 
+    /** Width and height of the flat picture in metres, or null for panoramas or before showing. */
+    fun pictureSize(): FloatSize2d? = quadAspect?.let { quad(it, quadScale).extents }
+
     /** Applies [pose], lifting a bottom-anchored flat picture by half its height. */
     private fun place() {
         val target = entity ?: return
@@ -152,6 +159,15 @@ class StereoPresenter(
         }
         val lift = pose.rotation * Vector3(0f, quad(aspect, quadScale).extents.height / 2, 0f)
         target.setPose(Pose(pose.translation + lift, pose.rotation))
+    }
+
+    private fun attachInput(target: SurfaceEntity) {
+        val listener = onInput ?: return
+        try {
+            target.addComponent(InteractableComponent.create(session) { event -> listener(event) })
+        } catch (_: RuntimeException) {
+            // Input is optional; the host's sliders still work.
+        }
     }
 
     /** Lets the user drag the picture's edges. Unsupported runtimes keep the size controls only. */
@@ -197,7 +213,10 @@ class StereoPresenter(
         ).also { created ->
             entity = created
             place()
-            if (presentation.projection == Projection.FLAT) quadAspect?.let { attachResize(created, it) }
+            if (presentation.projection == Projection.FLAT) {
+                quadAspect?.let { attachResize(created, it) }
+                attachInput(created)
+            }
         }
     }
 

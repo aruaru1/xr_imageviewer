@@ -107,7 +107,7 @@ internal class ViewerChrome(
     private val previous = tool(R.drawable.ic_skip_previous, "이전 항목", ViewerAction.PREVIOUS)
     private val play = tool(R.drawable.ic_play_arrow, "재생", ViewerAction.PLAY)
     private val next = tool(R.drawable.ic_skip_next, "다음 항목", ViewerAction.NEXT)
-    private val open = tool(R.drawable.ic_photo_library, "미디어 열기", ViewerAction.OPEN)
+    private val open = tool(R.drawable.ic_photo_library, "열기", ViewerAction.OPEN)
     private val settings = tool(R.drawable.ic_tune, "보기 설정", ViewerAction.SETTINGS)
     private val divider = View(context).apply { setBackgroundColor(palette.separator) }
     private val space = context.capsule("공간 보기", palette, Emphasis.PRIMARY, R.drawable.ic_fullscreen) {
@@ -164,6 +164,24 @@ internal class ViewerChrome(
         sizeValue.text = SpaceLayout.scaleLabel(scale)
         onSpacePlacement(scale, null)
     }
+    /** Zoom inside the picture chosen on the dock slider. */
+    var onSpaceZoom: (Float) -> Unit = {}
+    private val zoomLabel = context.text("확대", R.dimen.text_footnote, palette.secondary)
+    private val zoomValue = context.text("", R.dimen.text_footnote, palette.label)
+    private val zoom = placementSlider("사진 확대", ZoomState.ZOOM_STEPS) { progress ->
+        val value = ZoomState.progressToZoom(progress)
+        zoomValue.text = ZoomState.label(value)
+        onSpaceZoom(value)
+    }
+    private val zoomRow by lazy { placementRow(zoomLabel, zoomValue, zoom) }
+    private val zoomHint = context.text("확대한 뒤 사진을 잡고 끌면 이동 · 두 손으로 벌리면 확대 · 두 번 누르면 원래대로",
+        R.dimen.text_caption, palette.secondary)
+
+    /** Shows the zoom chosen by hand gestures on the dock slider. */
+    fun showZoom(value: Float) {
+        zoom.progress = ZoomState.zoomToProgress(value)
+        zoomValue.text = ZoomState.label(value)
+    }
     private val distanceLabel = context.text("거리", R.dimen.text_footnote, palette.secondary)
     private val distanceValue = context.text("", R.dimen.text_footnote, palette.label)
     private val distance = placementSlider("공간 화면 거리", SpaceLayout.distanceSteps) { progress ->
@@ -210,6 +228,8 @@ internal class ViewerChrome(
     private val spaceSizeGroup = context.column().apply {
         addView(placementRow(sizeLabel, sizeValue, size), LinearLayout.LayoutParams(-1, -2))
         addView(placementRow(distanceLabel, distanceValue, distance), LinearLayout.LayoutParams(-1, -2))
+        addView(zoomRow, LinearLayout.LayoutParams(-1, -2))
+        addView(zoomHint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(2) })
     }
     private val spaceTools = context.row().apply {
         addView(recenter, LinearLayout.LayoutParams(0, -2, 1f))
@@ -314,6 +334,10 @@ internal class ViewerChrome(
             sizeValue.text = SpaceLayout.scaleLabel(placement.scale)
             distance.progress = SpaceLayout.distanceToProgress(placement.distance)
             distanceValue.text = SpaceLayout.distanceLabel(placement.distance)
+            val zoomable = placement.zoom != null
+            zoomRow.visibility = if (zoomable) View.VISIBLE else View.GONE
+            zoomHint.visibility = zoomRow.visibility
+            placement.zoom?.let(::showZoom)
         }
         recenter.visibility = if (tools == null) View.GONE else View.VISIBLE
         swapEyes.visibility = if (tools?.reversed == null || editingPair) View.GONE else View.VISIBLE
@@ -465,8 +489,8 @@ internal class ViewerChrome(
         stage.setBackgroundColor(palette.background)
         topBar.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(palette.scrim, Color.TRANSPARENT))
         for (view in listOf(title, spaceTitle, homeTitle)) view.setTextColor(p.label)
-        for (view in listOf(spaceFormat, sizeLabel, distanceLabel, homeSubtitle)) view.setTextColor(p.secondary)
-        for (view in listOf(sizeValue, distanceValue)) view.setTextColor(p.label)
+        for (view in listOf(spaceFormat, sizeLabel, distanceLabel, zoomLabel, zoomHint, homeSubtitle)) view.setTextColor(p.secondary)
+        for (view in listOf(sizeValue, distanceValue, zoomValue)) view.setTextColor(p.label)
         for (tile in tiles) {
             ((tile as ViewGroup).getChildAt(0) as? ImageView)?.drawable?.setTint(p.accent)
             (tile.getChildAt(1) as? TextView)?.setTextColor(p.label)
@@ -476,7 +500,7 @@ internal class ViewerChrome(
         seek.progressTintList = android.content.res.ColorStateList.valueOf(p.label)
         seek.thumbTintList = seek.progressTintList
         seek.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.tertiary)
-        for (slider in listOf(size, distance)) {
+        for (slider in listOf(size, distance, zoom)) {
             slider.progressTintList = android.content.res.ColorStateList.valueOf(p.label)
             slider.thumbTintList = slider.progressTintList
             slider.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.tertiary)
@@ -596,12 +620,12 @@ internal class ViewerChrome(
         homeSubtitle = context.text("사진이나 영상을 열어 감상하세요.", R.dimen.text_body, palette.secondary)
         column.addView(homeSubtitle,
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(8) })
-        homeOpen = context.capsule("미디어 열기", palette, Emphasis.PRIMARY, R.drawable.ic_photo_library, large = true) {
+        homeOpen = context.capsule("열기", palette, Emphasis.PRIMARY, R.drawable.ic_photo_library, large = true) {
             onAction(ViewerAction.OPEN)
         }
         column.addView(homeOpen, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(28) })
         column.addView(context.row().apply {
-            addView(tile(R.drawable.ic_grid_view, "갤러리", "폴더 · 즐겨찾기 · 슬라이드쇼", ViewerAction.GALLERY),
+            addView(tile(R.drawable.ic_history, "최근 본 항목", "최근에 본 사진·영상 다시 열기", ViewerAction.GALLERY),
                 LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = context.dp(12) })
             addView(tile(R.drawable.ic_view_in_ar, "SBS 만들기", "두 장의 사진으로 입체 사진", ViewerAction.MAKE_STEREO),
                 LinearLayout.LayoutParams(0, -2, 1f))

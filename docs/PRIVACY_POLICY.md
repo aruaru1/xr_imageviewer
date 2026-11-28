@@ -22,7 +22,8 @@ XR Image Viewer는 사용자가 직접 고른 사진·영상을 **기기 안에�
 | 폴더·파일 접근 권한(URI), 최근 본 항목·즐겨찾기 목록, 영상 이어보기 위치, 화면 설정 | 앱 사용 중 | 다음 실행 때 다시 열기 | 앱 전용 저장소(SharedPreferences)에만 저장 |
 | NAS 주소·사용자 이름·비밀번호 (WebDAV, SMB) | 사용자가 입력 | 해당 NAS에 직접 연결 | **저장하지 않음**. 연결 중 메모리에만 두고, 사용자가 입력한 NAS 외의 곳으로 보내지 않음 |
 | DLNA 서버 주소 | 사용자가 입력 | 같은 네트워크의 미디어 서버에 직접 연결 | 저장하지 않음 |
-| Google 계정 승인 토큰(OAuth, `photospicker.mediaitems.readonly`) | "Google 계정에서 선택"을 누를 때 | Google Photos Picker로 사용자가 고른 사진 한 장을 가져옴 | 저장하지 않음. 요청은 Google 서버로만 감. 가져온 사진은 기기 안에서 SBS 편집에만 씀 |
+| Google 계정 승인 토큰(OAuth, `photospicker.mediaitems.readonly`) | "Google 포토에서 가져오기"·"Google 포토에서 가져와 보기"를 누를 때 | Google Photos Picker로 사용자가 고른 사진만 가져옴 | 토큰은 저장하지 않음. 요청은 Google 서버로만 감 |
+| Google 포토에서 고른 사진의 사본 | 위와 같음 | SBS 편집 또는 감상 | 앱 전용 임시 공간(캐시)에만 복사. SBS 편집용은 편집을 닫으면, 감상용은 다음 가져오기 때 지우고, 앱을 새로 시작하면 모두 지움. 운영자나 다른 서비스로 보내지 않음 |
 | 머리 위치(헤드 트래킹) | Android XR 기기, '따라오기' 또는 파노라마 중심 맞추기 | 콘텐츠를 시야 앞에 배치 | 실시간으로만 쓰고 저장·전송하지 않음 |
 | 배경 음악 파일 | 사용자가 고름 | 슬라이드쇼 재생 | 기기 안에서만 재생 |
 
@@ -30,7 +31,7 @@ XR Image Viewer는 사용자가 직접 고른 사진·영상을 **기기 안에�
 
 ### 3. 제3자 서비스
 
-- **Google Photos Picker / Google Identity**: SBS 원본을 Google 포토에서 고를 때만 사용합니다. Google의 [개인정보처리방침](https://policies.google.com/privacy)과 [Google API 서비스 사용자 데이터 정책](https://developers.google.com/terms/api-services-user-data-policy)이 적용됩니다. 앱의 Google 사용자 데이터 사용은 제한적 사용(Limited Use) 요건을 따릅니다.
+- **Google Photos Picker / Google Identity**: Google 포토에서 사진을 고를 때만 사용합니다. Google의 [개인정보처리방침](https://policies.google.com/privacy)과 [Google API 서비스 사용자 데이터 정책](https://developers.google.com/terms/api-services-user-data-policy)이 적용됩니다. 앱의 Google 사용자 데이터 사용은 제한적 사용(Limited Use) 요건을 따릅니다.
 - **ARCore / Android XR 시스템 서비스**: XR 기능 제공에 Google 서비스 약관이 적용됩니다.
 - 사용자가 연결한 NAS·미디어 서버는 사용자가 관리하는 서버입니다.
 
@@ -66,7 +67,8 @@ XR Image Viewer shows photos and videos that you choose and creates side-by-side
 | Folder/file access grants (URIs), recents and favourites, video resume positions, display settings | While you use the app | Reopen items next time | App-private storage (SharedPreferences) only |
 | NAS address, user name and password (WebDAV, SMB) | You enter them | Connect directly to that NAS | **Not stored**. Kept in memory while connected, sent only to the NAS you entered |
 | DLNA server address | You enter it | Connect to a media server on your network | Not stored |
-| Google authorization token (OAuth, `photospicker.mediaitems.readonly`) | When you tap "Choose from Google account" | Fetch the single photo you pick through the Google Photos Picker | Not stored; requests go only to Google. The photo is used on device for SBS editing only |
+| Google authorization token (OAuth, `photospicker.mediaitems.readonly`) | When you import from Google Photos | Fetch only the photos you pick through the Google Photos Picker | Token not stored; requests go only to Google |
+| Copies of photos picked in Google Photos | Same | SBS editing or viewing | Copied only to the app's private temporary storage (cache). SBS copies are deleted when the editor closes, viewing copies at the next import, and all copies when the app starts again. Never sent to the developer or other services |
 | Head pose (head tracking) | Android XR devices, for "follow" or recentering panoramas | Place content in front of you | Used in real time only; not stored or shared |
 | Background music file | You pick it | Slideshow playback | Played on device only |
 
@@ -74,7 +76,7 @@ SBS JPEGs are saved only where you choose.
 
 ### 3. Third-party services
 
-- **Google Photos Picker / Google Identity**: used only when you pick an SBS source from Google Photos. Google's [Privacy Policy](https://policies.google.com/privacy) and the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy) apply, including the Limited Use requirements.
+- **Google Photos Picker / Google Identity**: used only when you pick photos from Google Photos. Google's [Privacy Policy](https://policies.google.com/privacy) and the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy) apply, including the Limited Use requirements.
 - **ARCore / Android XR system services**: Google Terms of Service apply to XR features.
 - NAS and media servers you connect to are operated by you.
 

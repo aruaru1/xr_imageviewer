@@ -20,9 +20,19 @@ class ViewerRenderOptionsTest {
     @Test
     fun spatialResizeKeepsSurfaceOnlyWhenOutputAndFormatMatch() {
         val original = ViewerRenderOptions(flat, true, false, 1f)
-        assertTrue(original.copy(scale = 1.16f).changesOnlyScale(original))
-        assertFalse(original.copy(scale = 1.16f, swap = true).changesOnlyScale(original))
-        assertFalse(original.copy(scale = 1.16f, inSpace = false).changesOnlyScale(original))
+        assertTrue(original.copy(scale = 1.16f).changesOnlyPlacement(original))
+        assertFalse(original.copy(scale = 1.16f, swap = true).changesOnlyPlacement(original))
+        assertFalse(original.copy(scale = 1.16f, inSpace = false).changesOnlyPlacement(original))
+    }
+
+    @Test
+    fun distanceIsPlacementOnlyAndDroppedOutsideFlatSpace() {
+        val original = ViewerRenderOptions(flat, true, false, 1f)
+        assertTrue(original.copy(distance = 3f).changesOnlyPlacement(original))
+        assertTrue(original.copy(scale = 2.5f, distance = 3f).changesOnlyPlacement(original))
+        assertFalse(original.changesOnlyPlacement(original))
+        val panel = ViewerRenderOptions(flat, false, false, 1f, distance = 3f)
+        assertEquals(null, panel.forContent(photo = true).distance)
     }
 
     @Test

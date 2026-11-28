@@ -9,20 +9,32 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.FloatSize2d
+import androidx.xr.runtime.math.FloatSize3d
 import androidx.xr.runtime.math.IntSize2d
 import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.ExperimentalSurfaceEntityPixelDimensionsApi
+import androidx.xr.scenecore.ResizableComponent
+import androidx.xr.scenecore.ResizeEvent
 import androidx.xr.scenecore.SurfaceEntity
 
-/** The host owns the session, output player and parent entity. Invoke on the UI thread. */
+/**
+ * The host owns the session, output player and parent entity. Invoke on the UI thread.
+ *
+ * With [bottomAnchored], [pose] is the bottom centre of a flat picture, so the picture grows upward and never
+ * covers what sits below it. With [onResized], flat pictures get the system resize handles; the callback
+ * receives the new scale when the user finishes dragging an edge.
+ */
 @MainThread
 @OptIn(ExperimentalSurfaceEntityPixelDimensionsApi::class)
 @SuppressLint("RestrictedApi")
 class StereoPresenter(
     private val session: Session,
     private val parent: Entity,
-    private val pose: Pose,
+    private var pose: Pose,
+    private val bottomAnchored: Boolean = false,
+    private val onResized: ((Float) -> Unit)? = null,
 ) : AutoCloseable {
     private var entity: SurfaceEntity? = null
     private var player: Player? = null
@@ -80,6 +92,7 @@ class StereoPresenter(
                 val aspect = presentation.displayAspect(encodedAspect)
                 quadAspect = aspect
                 target.shape = quad(aspect, quadScale)
+                place()
             }
         }
         videoListener = listener
@@ -94,7 +107,8 @@ class StereoPresenter(
     }
 
     fun recenter(newPoseInParent: Pose) {
-        entity?.setPose(newPoseInParent)
+        pose = newPoseInParent
+        place()
     }
 
     /** Resizes an attached flat view without changing the photo or decoder surface. */
@@ -102,6 +116,38 @@ class StereoPresenter(
         val aspect = quadAspect ?: return
         quadScale = scale
         entity?.shape = quad(aspect, scale)
+        place()
+    }
+
+    /** Applies [pose], lifting a bottom-anchored flat picture by half its height. */
+    private fun place() {
+        val target = entity ?: return
+        val aspect = quadAspect
+        if (!bottomAnchored || aspect == null) {
+            target.setPose(pose)
+            return
+        }
+        val lift = pose.rotation * Vector3(0f, quad(aspect, quadScale).extents.height / 2, 0f)
+        target.setPose(Pose(pose.translation + lift, pose.rotation))
+    }
+
+    /** Lets the user drag the picture's edges. Unsupported runtimes keep the size controls only. */
+    private fun attachResize(target: SurfaceEntity, aspect: Float) {
+        val listener = onResized ?: return
+        try {
+            val base = quad(aspect, 1f).extents
+            val component = ResizableComponent.create(session) { event: ResizeEvent ->
+                if (event.resizeState == ResizeEvent.ResizeState.END && base.height > 0f) {
+                    listener(event.newSize.height / base.height)
+                }
+            }
+            component.isFixedAspectRatioEnabled = true
+            component.minimumEntitySize = FloatSize3d(base.width * MIN_RESIZE, base.height * MIN_RESIZE, 0f)
+            component.maximumEntitySize = FloatSize3d(base.width * MAX_RESIZE, base.height * MAX_RESIZE, 0f)
+            target.addComponent(component)
+        } catch (_: RuntimeException) {
+            // Resizing is optional; the host's size controls still work.
+        }
     }
 
     private fun create(presentation: MediaPresentation, encodedAspect: Float, scale: Float): SurfaceEntity {
@@ -125,12 +171,21 @@ class StereoPresenter(
         }
         return SurfaceEntity.create(
             session = session, pose = pose, shape = shape, stereoMode = mode, parent = parent,
-        ).also { entity = it }
+        ).also { created ->
+            entity = created
+            place()
+            if (presentation.projection == Projection.FLAT) quadAspect?.let { attachResize(created, it) }
+        }
     }
 
     private fun quad(aspect: Float, scale: Float): SurfaceEntity.Shape.Quad =
         SurfaceEntity.Shape.Quad(FloatSize2d(minOf(0.90f, 0.50f * aspect) * scale,
             minOf(0.50f, 0.90f / aspect) * scale))
+
+    private companion object {
+        const val MIN_RESIZE = 0.5f
+        const val MAX_RESIZE = 3.5f
+    }
 
     override fun close() {
         videoListener?.let { player?.removeListener(it) }

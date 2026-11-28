@@ -53,6 +53,7 @@ import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.Scene
+import androidx.xr.scenecore.Space
 import androidx.xr.scenecore.SpatialCapability
 import com.example.stereoviewer.MediaPresentation
 import com.example.stereoviewer.Projection
@@ -93,8 +94,11 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     private var projectionMode = Projection.FLAT
     private var automaticLayout = StereoLayout.MONO
     private var automaticProjection = Projection.FLAT
-    private var sizeIndex = 1
-    private val sizes = floatArrayOf(0.8f, 1f, 1.16f)
+    /** Flat picture size in Full Space as a multiple of the default; see [SpaceLayout]. */
+    private var spaceScale = SpaceLayout.DEFAULT_SCALE
+
+    /** Metres from the viewer chosen on the dock; null keeps the default (panel plane or follow distance). */
+    private var spaceDistance: Float? = null
     private val presentation get() = if (pairPreviewDialog != null) MediaPresentation(StereoLayout.SBS_FULL)
         else MediaPresentation(layout, projectionMode)
     private var localVideoUri: Uri? = null
@@ -171,7 +175,14 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 if (video.duration > 0) video.seekTo(video.duration * progress / 1000)
             }
         }
-        output = ViewerOutput(chrome.stage, ::createSpatialPresenter)
+        output = ViewerOutput(chrome.stage, ::createSpatialPresenter, ::spatialPose)
+        if (savedInstanceState == null) java.io.File(cacheDir, "google-photos").deleteRecursively()
+        chrome.onSpacePlacement = { scale, distance -> setSpacePlacement(scale, distance) }
+        chrome.onSpaceDockMoved = { output.replace() }
+        getPreferences(0).let { prefs ->
+            spaceScale = SpaceLayout.clampScale(prefs.getFloat(SpaceLayout.SCALE_KEY, SpaceLayout.DEFAULT_SCALE))
+            spaceDistance = prefs.getFloat(SpaceLayout.DISTANCE_KEY, -1f).takeIf { it > 0f }?.let(SpaceLayout::clampDistance)
+        }
         theme = resolvedTheme()
         chrome.applyTheme(theme)
         applySystemBars()
@@ -251,7 +262,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     private fun handleViewerAction(action: ViewerAction) {
         when (action) {
             ViewerAction.OPEN -> showSources()
-            ViewerAction.GALLERY -> gallery.show()
+            ViewerAction.GALLERY -> gallery.show(back = null)
             ViewerAction.MAKE_STEREO -> openEditor()
             ViewerAction.PREVIOUS -> gallery.step(-1)
             ViewerAction.NEXT -> gallery.step(1)
@@ -276,9 +287,6 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                     showOutput()
                 }
             }
-            ViewerAction.SIZE_SMALL -> resizeSpace(0)
-            ViewerAction.SIZE_DEFAULT -> resizeSpace(1)
-            ViewerAction.SIZE_LARGE -> resizeSpace(2)
             ViewerAction.RECENTER -> recenterSpace()
             ViewerAction.SWAP_EYES -> { reversed = !reversed; showOutput() }
             ViewerAction.PLAY -> player?.let {
@@ -291,12 +299,23 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         }
     }
 
-    private fun resizeSpace(index: Int) {
-        if (sizeIndex != index) { sizeIndex = index; showOutput() }
+    /** Applies a size or distance from the dock sliders or the picture's resize handles and remembers it. */
+    private fun setSpacePlacement(scale: Float?, distance: Float?) {
+        scale?.let { spaceScale = SpaceLayout.clampScale(it) }
+        distance?.let { spaceDistance = SpaceLayout.clampDistance(it) }
+        getPreferences(0).edit().putFloat(SpaceLayout.SCALE_KEY, spaceScale)
+            .putFloat(SpaceLayout.DISTANCE_KEY, spaceDistance ?: -1f).apply()
+        showOutput()
     }
 
     private fun recenterSpace() {
-        if (projectionMode == Projection.FLAT) { sizeIndex = 1; showOutput() }
+        if (projectionMode == Projection.FLAT) {
+            spaceScale = SpaceLayout.DEFAULT_SCALE
+            spaceDistance = null
+            getPreferences(0).edit().remove(SpaceLayout.SCALE_KEY).remove(SpaceLayout.DISTANCE_KEY).apply()
+            showOutput()
+            output.replace()
+        }
         else {
             val center = viewerPose()
             panoramaPose = center
@@ -321,14 +340,14 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 SheetItem("파일·디스크", R.drawable.ic_folder_open, "문서 공급자와 외부 저장소") {
                     files.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
                 },
-                SheetItem("갤러리·폴더", R.drawable.ic_grid_view, "폴더 · 즐겨찾기 · 슬라이드쇼", opensMore = true) { gallery.show() },
+                SheetItem("갤러리·폴더", R.drawable.ic_grid_view, "폴더 · 즐겨찾기 · 슬라이드쇼", opensMore = true) { gallery.show(back = ::showSources) },
             )),
             SheetSection("클라우드", listOf(
                 SheetItem("Google 포토", R.drawable.ic_cloud, "클라우드 미디어와 SBS 원본", opensMore = true) { showGooglePhotosSources() },
             )),
             SheetSection("NAS", listOf(
-                SheetItem("WebDAV", R.drawable.ic_dns, "HTTPS 주소로 연결", opensMore = true) { nas.open() },
-                SheetItem("SMB·DLNA", R.drawable.ic_lan, "공유 폴더 또는 미디어 서버", opensMore = true) { network.open() },
+                SheetItem("WebDAV", R.drawable.ic_dns, "HTTPS 주소로 연결", opensMore = true) { nas.open(back = ::showSources) },
+                SheetItem("SMB·DLNA", R.drawable.ic_lan, "공유 폴더 또는 미디어 서버", opensMore = true) { network.open(back = ::showSources) },
             )),
             SheetSection("만들기", listOf(
                 SheetItem("SBS 사진 만들기", R.drawable.ic_view_in_ar, "두 장의 사진으로 입체 사진") { openEditor() },
@@ -345,12 +364,18 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                     SheetItem("클라우드 미디어 설정", R.drawable.ic_settings, "이 기기에서 바로 열 수 없음 · 다른 방법 보기",
                         opensMore = true) { showCloudMediaGuide() }
                 },
+                SheetItem("Google 포토에서 가져와 보기", R.drawable.ic_cloud, "여러 장 선택 · 고른 사진만 임시로 복사") {
+                    importGooglePhotosForViewing()
+                },
                 SheetItem("Google 포토 앱 열기", R.drawable.ic_open_in_new, "앱에서 공유로 보내기") { openGooglePhotosApp() },
             )),
             SheetSection("만들기", listOf(
-                SheetItem("Google 포토 사진으로 SBS 만들기", R.drawable.ic_view_in_ar, "계정에서 한 장씩 선택") { openEditor() },
+                SheetItem("Google 포토 사진으로 SBS 만들기", R.drawable.ic_view_in_ar, "여러 장 가져와 왼쪽·오른쪽 지정") {
+                    openEditor()
+                    importGooglePhotosForEditor()
+                },
             )),
-        ))
+        ), back = ::showSources)
     }
 
     private fun openCloudMediaSettings() {
@@ -377,25 +402,30 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 )),
                 SheetSection("다른 방법", listOf(
                     SheetItem("Google 포토 앱 열기", R.drawable.ic_open_in_new, "공유 → XR Image Viewer · 2장을 보내면 SBS로") { openGooglePhotosApp() },
-                    SheetItem("Google 계정에서 선택", R.drawable.ic_view_in_ar, "SBS 만들기 원본으로 한 장씩") { openEditor() },
+                    SheetItem("Google 포토에서 가져와 보기", R.drawable.ic_cloud, "Google 계정으로 여러 장 선택") {
+                        importGooglePhotosForViewing()
+                    },
                     SheetItem("NAS에서 보기", R.drawable.ic_dns, "동기화한 사본을 WebDAV·SMB·DLNA로", opensMore = true) { showNasSources() },
                 )),
                 SheetSection(null, listOf(
-                    SheetItem("기기 진단 정보", R.drawable.ic_description, "문제 보고용 · 복사 가능", opensMore = true) { showCloudMediaDiagnostics() },
+                    SheetItem("기기 진단 정보", R.drawable.ic_description, "문제 보고용 · 복사 가능", opensMore = true) {
+                        showCloudMediaDiagnostics(back = ::showCloudMediaGuide)
+                    },
                 )),
-            ))
+            ), back = ::showGooglePhotosSources)
     }
 
     private fun showNasSources() {
         Sheet.show(this, viewerPalette, "NAS", listOf(SheetSection(null, listOf(
-            SheetItem("WebDAV", R.drawable.ic_dns, "HTTPS 주소로 연결", opensMore = true) { nas.open() },
-            SheetItem("SMB·DLNA", R.drawable.ic_lan, "공유 폴더 또는 미디어 서버", opensMore = true) { network.open() },
-        ))))
+            SheetItem("WebDAV", R.drawable.ic_dns, "HTTPS 주소로 연결", opensMore = true) { nas.open(back = ::showNasSources) },
+            SheetItem("SMB·DLNA", R.drawable.ic_lan, "공유 폴더 또는 미디어 서버", opensMore = true) { network.open(back = ::showNasSources) },
+        ))), back = ::showCloudMediaGuide)
     }
 
     /** Device facts for cloud media support, as copyable text without account or media details. */
-    private fun showCloudMediaDiagnostics() {
-        val report = CloudMediaDiagnostics.collect(this).report(packageManager.getPackageInfo(packageName, 0).versionName ?: "?")
+    private fun showCloudMediaDiagnostics(back: (() -> Unit)? = null) {
+        val report = CloudMediaDiagnostics.collect(this).report(packageManager.getPackageInfo(packageName, 0).versionName ?: "?",
+            panelDiagnostics())
         val view = text(report, R.dimen.text_caption, viewerPalette.secondary).apply {
             setTextIsSelectable(true)
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -408,7 +438,47 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 android.widget.Toast.makeText(this, "진단 정보를 복사했습니다", android.widget.Toast.LENGTH_SHORT).show()
             },
             SheetAction("닫기"),
-        ))
+        ), back = back)
+    }
+
+    /** Temporary copies of Google Photos picks; deleted when the editor closes and on the next app start. */
+    private fun googlePhotosFolder(purpose: String) = java.io.File(cacheDir, "google-photos/$purpose")
+
+    /** Several Google Photos pictures into the SBS editor's tray (two go straight into left and right). */
+    private fun importGooglePhotosForEditor() {
+        AlertDialog.Builder(editorDialogContext()).setTitle("Google 포토에서 SBS 원본 가져오기")
+            .setMessage("고른 사진만 이 기기의 임시 공간에 복사해 SBS 편집에 씁니다. 편집을 닫으면 지워지고, " +
+                "다른 서비스로 보내지 않습니다. JPEG 저장을 누르면 합성본만 저장됩니다.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("Google 계정 선택") { _, _ ->
+                val target = editor ?: return@setPositiveButton
+                val folder = googlePhotosFolder(EDITOR_PHOTOS).apply { deleteRecursively() }
+                googlePhotos.start(GooglePhotosPicker.MAX_ITEMS, folder) { photos ->
+                    if (editor === target) target.setTray(photos.map { it.file })
+                }
+            }.show()
+    }
+
+    /** Several Google Photos pictures opened in the viewer as a list. */
+    private fun importGooglePhotosForViewing() {
+        val folder = googlePhotosFolder(VIEWER_PHOTOS).apply { deleteRecursively() }
+        googlePhotos.start(GooglePhotosPicker.MAX_ITEMS, folder) { photos ->
+            gallery.adoptShared(photos.map { android.net.Uri.fromFile(it.file) })
+        }
+    }
+
+    /** XR panel geometry for layout reports: size, pixels and the system corner radius. */
+    private fun panelDiagnostics(): List<String> {
+        val panel = scene?.mainPanelEntity ?: return listOf("XR 패널: 없음(일반 화면)")
+        return try {
+            val size = panel.size
+            val px = panel.sizeInPixels
+            val radiusDp = if (size.width > 0f) panel.cornerRadius / size.width * px.width / resources.displayMetrics.density else 0f
+            listOf("XR 패널: %.2f × %.2f m, %d × %d px, 모서리 반경 %.3f m (약 %.0f dp)".format(java.util.Locale.ROOT,
+                size.width, size.height, px.width, px.height, panel.cornerRadius, radiusDp))
+        } catch (_: RuntimeException) {
+            listOf("XR 패널: 확인 실패")
+        }
     }
 
     private fun openGooglePhotosApp() {
@@ -513,7 +583,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             })
             if (current != null) add(SheetItem("즐겨찾기 전환", R.drawable.ic_star) { gallery.favorite() })
             add(SheetItem("기기 진단 정보", R.drawable.ic_description, "클라우드 미디어 지원 확인 · 복사 가능", opensMore = true) {
-                showCloudMediaDiagnostics()
+                showCloudMediaDiagnostics(back = ::showViewingSettings)
             })
             add(SheetItem("오픈소스 및 라이선스", R.drawable.ic_description, opensMore = true) { showLicenses() })
         }
@@ -608,7 +678,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             "Google Play services 제3자 고지" to "licenses/GOOGLE_PLAY_SERVICES_AUTH_NOTICES.txt",
         )
         Sheet.show(this, viewerPalette, "오픈소스 및 라이선스", content = text, sections = listOf(SheetSection("라이선스 전문",
-            texts.map { (title, path) -> SheetItem(title, R.drawable.ic_description, opensMore = true) { showLicenseText(title, path) } })))
+            texts.map { (title, path) -> SheetItem(title, R.drawable.ic_description, opensMore = true) { showLicenseText(title, path) } })),
+            back = ::showViewingSettings)
     }
 
     /** Shows one bundled license file in full. */
@@ -621,7 +692,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = roundRect(viewerPalette.fill, dp(16).toFloat())
         }
-        Sheet.show(this, viewerPalette, title, content = view)
+        Sheet.show(this, viewerPalette, title, content = view, back = ::showLicenses)
     }
 
     private fun createSpatialPresenter(options: ViewerRenderOptions): StereoPresenter {
@@ -631,12 +702,48 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             followPose = null
             StereoPresenter(session, activeScene.activitySpace, headFollowPose(FollowMode.INSTANT) ?: viewerPose())
         } else if (options.presentation.projection == Projection.FLAT) {
-            StereoPresenter(session, activeScene.mainPanelEntity, Pose(Vector3(0f, 0.48f, 0.03f)))
+            StereoPresenter(session, activeScene.mainPanelEntity, fixedPicturePose(options), bottomAnchored = true,
+                onResized = { scale -> setSpacePlacement(scale, null) })
         } else {
             val pose = panoramaPose ?: viewerPose().also { panoramaPose = it }
             StereoPresenter(session, activeScene.activitySpace, pose)
         }
     }
+
+    /** Where flat content goes for [options]; followed content is placed by the follow loop instead. */
+    private fun spatialPose(options: ViewerRenderOptions): Pose? = when {
+        scene == null || options.follow -> null
+        options.presentation.projection == Projection.FLAT -> fixedPicturePose(options)
+        else -> null
+    }
+
+    /**
+     * Fixed flat content rests just above the Full Space dock (bottom-anchored in the main panel's frame), and
+     * moves toward or away from the viewer to the chosen distance.
+     */
+    private fun fixedPicturePose(options: ViewerRenderOptions): Pose {
+        val panel = scene?.mainPanelEntity ?: return Pose(Vector3(0f, SpaceLayout.DOCK_GAP, SpaceLayout.PANEL_FRONT))
+        val heightPx = chrome.root.height
+        val bottom = SpaceLayout.pictureBottomY(panel.size.height, heightPx, chrome.spaceDockTop() ?: heightPx)
+        val depth = SpaceLayout.panelDepth(panelDistance(), options.distance)
+        return Pose(Vector3(0f, bottom, depth))
+    }
+
+    /** Metres from the viewer's head (or the activity origin without tracking) to the main panel. */
+    private fun panelDistance(): Float? {
+        val activeScene = scene ?: return null
+        val panel = try {
+            activeScene.mainPanelEntity.getPose(Space.ACTIVITY).translation
+        } catch (_: RuntimeException) {
+            return null
+        }
+        val head = if (tracking) viewerPose().translation else Vector3.Zero
+        return (panel - head).length.takeIf { it > 0.1f }
+    }
+
+    /** The distance shown on the dock: the chosen one, or where the picture is by default. */
+    private fun shownDistance(follow: Boolean): Float = spaceDistance
+        ?: if (follow) SpaceLayout.FOLLOW_DISTANCE else (panelDistance() ?: SpaceLayout.FOLLOW_DISTANCE)
 
     private fun report(message: String) { chrome.report(message) }
 
@@ -712,7 +819,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         val head = activeScene.perceptionSpace.transformPoseTo(state.devicePose, activeScene.activitySpace)
         val forward = head.rotation * Vector3.Forward
         val target = followTarget(head.translation.x, head.translation.y, head.translation.z,
-            forward.x, forward.y, forward.z, FOLLOW_DISTANCE)
+            forward.x, forward.y, forward.z, spaceDistance ?: SpaceLayout.FOLLOW_DISTANCE)
         val next = approach(followPose, target, smoothingFactor(dtSeconds, mode.timeConstant ?: 0f))
         followPose = next
         val rotation = Quaternion.fromAxisAngle(Vector3.Up, Math.toDegrees(next.yaw.toDouble()).toFloat()) *
@@ -864,12 +971,25 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         video.playWhenReady = true
     }
 
+    /** Applies the XR panel's corner radius to controls that sit near the panel corners. */
+    private fun applyPanelCorners() {
+        val panel = scene?.mainPanelEntity ?: return
+        try {
+            val size = panel.size
+            if (size.width <= 0f) return
+            chrome.setPanelCornerRadius((panel.cornerRadius / size.width * panel.sizeInPixels.width).toInt())
+        } catch (_: RuntimeException) {
+            // Keep the default insets.
+        }
+    }
+
     private fun showOutput() {
+        applyPanelCorners()
         val current = media
         val video = player
         var inSpace = wantsSpatial && spatialCapability && current != null
-        val request = ViewerRenderOptions(presentation, inSpace, reversed, sizes[sizeIndex],
-            follow = followActive(followMode, inSpace, presentation.projection) && tracking)
+        val request = ViewerRenderOptions(presentation, inSpace, reversed, spaceScale,
+            follow = followActive(followMode, inSpace, presentation.projection) && tracking, distance = spaceDistance)
         if (inSpace) {
             try {
                 output.show(current, request)
@@ -901,7 +1021,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         chrome.show(current?.title, video != null, scene != null, wantsSpatial, inSpace,
             detection + formatLabel + projectionLabel, editingPair = pairPreviewDialog != null,
             navigation = gallery.navigation(),
-            spaceControls = spaceControls(inSpace, projectionMode, current is ViewerMedia.Photo, layout, reversed, sizeIndex))
+            spaceControls = spaceControls(inSpace, projectionMode, current is ViewerMedia.Photo, layout, reversed,
+                SpacePlacement(spaceScale, shownDistance(request.follow))))
         chrome.contentChanged()
         video?.let(::updateTransport)
     }
@@ -919,6 +1040,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         val repeat = video.repeatMode == Player.REPEAT_MODE_ONE
         val muted = video.volume == 0f
         alertBuilder().setTitle("재생 옵션")
+            .setNegativeButton("‹ 이전") { _, _ -> showViewingSettings() }
             .setItems(arrayOf(
                 if (muted) "소리 켜기" else "음소거",
                 if (repeat) "한 영상 반복 끄기" else "한 영상 반복",
@@ -1004,19 +1126,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                         pairPhoto.launch(PickVisualMediaRequest(Contracts.PickVisualMedia.ImageOnly))
                     },
                     SheetItem("파일 열기", R.drawable.ic_folder_open) { pairFile.launch(arrayOf("image/*")) },
-                    SheetItem("Google 계정에서 선택", R.drawable.ic_cloud, "Google 포토에서 한 장 가져오기", opensMore = true) {
-                            AlertDialog.Builder(editorDialogContext()).setTitle("Google 포토에서 SBS 원본 가져오기")
-                                .setMessage("XR Image Viewer는 선택한 사진 한 장만 받아 이 기기에서 SBS 편집에 사용합니다. " +
-                                    "가져온 원본은 저장하거나 다른 서비스에 전송하지 않습니다. JPEG 저장을 누르면 합성본이 저장됩니다.")
-                                .setNegativeButton("취소", null)
-                                .setPositiveButton("Google 계정 선택") { _, _ ->
-                                    val target = editor ?: return@setPositiveButton
-                                    val eye = target.selectedEye
-                                    googlePhotos.start { read ->
-                                        if (editor === target) target.load(eye, read)
-                                    }
-                                }.show()
-                    },
+                    SheetItem("Google 포토에서 가져오기", R.drawable.ic_cloud, "여러 장 선택 · 아래 줄에서 왼쪽·오른쪽 지정",
+                        opensMore = true) { importGooglePhotosForEditor() },
                 ))))
             },
             save = { export.launch("stereo-sbs.jpg") },
@@ -1045,6 +1156,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         dialog.setOnDismissListener {
             panel.close()
+            googlePhotosFolder(EDITOR_PHOTOS).deleteRecursively()
             chrome.root.visibility = View.VISIBLE
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             if (pairPreviewDialog === dialog) pairPreviewDialog = null
@@ -1118,4 +1230,6 @@ internal class MainActivity : ComponentActivity(), SheetHost {
 }
 
 /** Followed flat content sits this far in front of the head, in metres. */
-private const val FOLLOW_DISTANCE = 1.4f
+
+private const val EDITOR_PHOTOS = "editor"
+private const val VIEWER_PHOTOS = "viewer"

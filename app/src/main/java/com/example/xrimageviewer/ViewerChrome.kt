@@ -19,7 +19,7 @@ import androidx.core.view.WindowInsetsCompat
 
 internal enum class ViewerAction {
     OPEN, GALLERY, MAKE_STEREO, SPACE, SETTINGS, PREVIOUS, NEXT, PLAY, RETURN_TO_EDITOR,
-    SIZE_SMALL, SIZE_DEFAULT, SIZE_LARGE, RECENTER, SWAP_EYES,
+    RECENTER, SWAP_EYES,
 }
 
 /**
@@ -152,9 +152,48 @@ internal class ViewerChrome(
     private val spacePlay = tool(R.drawable.ic_play_arrow, "재생", ViewerAction.PLAY)
     private val spaceNext = tool(R.drawable.ic_skip_next, "다음 항목", ViewerAction.NEXT)
     private val spaceSettings = tool(R.drawable.ic_tune, "보기 설정", ViewerAction.SETTINGS)
-    private val sizeLabel = context.text("화면 크기", R.dimen.text_footnote, palette.secondary)
-    private val size = Segmented(context, palette, listOf("작게", "기본", "크게"), "공간 화면") { index ->
-        act(listOf(ViewerAction.SIZE_SMALL, ViewerAction.SIZE_DEFAULT, ViewerAction.SIZE_LARGE)[index])
+    /** Picture scale or distance chosen on the dock; the other value is null. */
+    var onSpacePlacement: (scale: Float?, distance: Float?) -> Unit = { _, _ -> }
+
+    /** Called when the dock's position in the panel changes, so the picture can rest just above it. */
+    var onSpaceDockMoved: () -> Unit = {}
+    private val sizeLabel = context.text("크기", R.dimen.text_footnote, palette.secondary)
+    private val sizeValue = context.text("", R.dimen.text_footnote, palette.label)
+    private val size = placementSlider("공간 화면 크기", SpaceLayout.scaleSteps) { progress ->
+        val scale = SpaceLayout.progressToScale(progress)
+        sizeValue.text = SpaceLayout.scaleLabel(scale)
+        onSpacePlacement(scale, null)
+    }
+    private val distanceLabel = context.text("거리", R.dimen.text_footnote, palette.secondary)
+    private val distanceValue = context.text("", R.dimen.text_footnote, palette.label)
+    private val distance = placementSlider("공간 화면 거리", SpaceLayout.distanceSteps) { progress ->
+        val metres = SpaceLayout.progressToDistance(progress)
+        distanceValue.text = SpaceLayout.distanceLabel(metres)
+        onSpacePlacement(null, metres)
+    }
+
+    private fun placementSlider(description: String, steps: Int, changed: (Int) -> Unit) = SeekBar(context).apply {
+        contentDescription = description
+        max = steps
+        keyProgressIncrement = 1
+        minimumHeight = context.dp(40)
+        progressTintList = android.content.res.ColorStateList.valueOf(palette.label)
+        thumbTintList = progressTintList
+        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(palette.tertiary)
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(seekBar: SeekBar) = keepChrome()
+            override fun onStopTrackingTouch(seekBar: SeekBar) = keepChrome()
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser) { changed(progress); keepChrome() }
+            }
+        })
+    }
+
+    private fun placementRow(label: TextView, value: TextView, slider: SeekBar) = context.row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(label, LinearLayout.LayoutParams(context.dp(36), -2))
+        addView(slider, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(value.apply { gravity = Gravity.END }, LinearLayout.LayoutParams(context.dp(52), -2))
     }
     private val recenter = context.capsule("중심 맞추기", palette, Emphasis.PLAIN, R.drawable.ic_center_focus_strong) {
         act(ViewerAction.RECENTER)
@@ -169,8 +208,8 @@ internal class ViewerChrome(
         act(ViewerAction.SPACE)
     }
     private val spaceSizeGroup = context.column().apply {
-        addView(sizeLabel, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = context.dp(6) })
-        addView(size, LinearLayout.LayoutParams(-1, -2))
+        addView(placementRow(sizeLabel, sizeValue, size), LinearLayout.LayoutParams(-1, -2))
+        addView(placementRow(distanceLabel, distanceValue, distance), LinearLayout.LayoutParams(-1, -2))
     }
     private val spaceTools = context.row().apply {
         addView(recenter, LinearLayout.LayoutParams(0, -2, 1f))
@@ -181,7 +220,11 @@ internal class ViewerChrome(
         listOf(spacePrevious, spacePlay, spaceNext).forEach { addView(it, LinearLayout.LayoutParams(context.dp(48), context.dp(48))) }
     }
     private val spaceStatus = FrameLayout(context)
+    /** Top edge of the Full Space dock inside the panel, in pixels; null until it is laid out. */
+    fun spaceDockTop(): Int? = spaceDock.takeIf { page == Page.SPACE && it.height > 0 && it.parent != null }?.top
+
     private val spaceDock = context.column().apply {
+        addOnLayoutChangeListener { view, _, top, _, _, _, oldTop, _, _ -> if (top != oldTop) view.post { onSpaceDockMoved() } }
         setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(16))
         background = context.roundRect(palette.chrome, context.px(R.dimen.radius_sheet).toFloat(), palette.separator)
         addView(context.row().apply {
@@ -253,8 +296,13 @@ internal class ViewerChrome(
 
         // Full Space dock
         val tools = spaceControls.takeIf { inSpace && !editingPair }
-        spaceSizeGroup.visibility = if (tools?.sizeIndex == null) View.GONE else View.VISIBLE
-        tools?.sizeIndex?.let { if (size.selectedItemPosition != it) size.select(it) }
+        spaceSizeGroup.visibility = if (tools?.placement == null) View.GONE else View.VISIBLE
+        tools?.placement?.let { placement ->
+            size.progress = SpaceLayout.scaleToProgress(placement.scale)
+            sizeValue.text = SpaceLayout.scaleLabel(placement.scale)
+            distance.progress = SpaceLayout.distanceToProgress(placement.distance)
+            distanceValue.text = SpaceLayout.distanceLabel(placement.distance)
+        }
         recenter.visibility = if (tools == null) View.GONE else View.VISIBLE
         swapEyes.visibility = if (tools?.reversed == null) View.GONE else View.VISIBLE
         swapEyes.text = if (tools?.reversed == true) "눈 순서 복원" else "눈 순서 전환"
@@ -405,7 +453,8 @@ internal class ViewerChrome(
         stage.setBackgroundColor(palette.background)
         topBar.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(palette.scrim, Color.TRANSPARENT))
         for (view in listOf(title, spaceTitle, homeTitle)) view.setTextColor(p.label)
-        for (view in listOf(spaceFormat, sizeLabel, homeSubtitle)) view.setTextColor(p.secondary)
+        for (view in listOf(spaceFormat, sizeLabel, distanceLabel, homeSubtitle)) view.setTextColor(p.secondary)
+        for (view in listOf(sizeValue, distanceValue)) view.setTextColor(p.label)
         for (tile in tiles) {
             ((tile as ViewGroup).getChildAt(0) as? ImageView)?.drawable?.setTint(p.accent)
             (tile.getChildAt(1) as? TextView)?.setTextColor(p.label)
@@ -415,7 +464,11 @@ internal class ViewerChrome(
         seek.progressTintList = android.content.res.ColorStateList.valueOf(p.label)
         seek.thumbTintList = seek.progressTintList
         seek.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.tertiary)
-        size.setPalette(p)
+        for (slider in listOf(size, distance)) {
+            slider.progressTintList = android.content.res.ColorStateList.valueOf(p.label)
+            slider.thumbTintList = slider.progressTintList
+            slider.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.tertiary)
+        }
         status.setTextColor(if (page == Page.PANEL) p.label else p.secondary)
         format.background = if (glass) surface(format, 999f, style = GlassStyle.LABEL, onTone = { light ->
             format.setTextColor(if (light) 0xFF15181D.toInt() else palette.label)
@@ -505,8 +558,23 @@ internal class ViewerChrome(
 
     private lateinit var homeStatus: FrameLayout
 
+    private lateinit var homeColumn: LinearLayout
+
+    /**
+     * Keeps controls near the panel's rounded corners concentric with the corner (see [cornerInset]), so the
+     * gap to the curve matches the gap to the straight edges. [radiusPx] is the XR panel's corner radius.
+     */
+    fun setPanelCornerRadius(radiusPx: Int) {
+        val chipHalf = context.dp(14)
+        topBar.setPadding(cornerInset(radiusPx, chipHalf, context.dp(20)), cornerInset(radiusPx, chipHalf, context.dp(14)),
+            cornerInset(radiusPx, chipHalf, context.dp(20)), context.dp(28))
+        val titleHalf = context.dp(18)
+        homeColumn.setPadding(cornerInset(radiusPx, titleHalf, context.dp(28)), cornerInset(radiusPx, titleHalf, context.dp(40)),
+            cornerInset(radiusPx, titleHalf, context.dp(28)), context.dp(28))
+    }
+
     private fun buildHome(): View {
-        val column = context.column().apply {
+        val column = context.column().also { homeColumn = it }.apply {
             setPadding(context.dp(28), context.dp(40), context.dp(28), context.dp(28))
         }
         homeTitle = context.text("XR 미디어 뷰어", R.dimen.text_large_title, palette.label, bold = true).apply {

@@ -339,6 +339,14 @@ internal fun Context.sheetField(palette: Palette, hint: String, inputType: Int) 
     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
 }
 
+/**
+ * Inset from both straight edges for a round control of radius [controlRadius] in a corner of radius
+ * [cornerRadius]: its centre sits on the corner's own centre, so the gap to the curve equals the gap to the
+ * edges. Never smaller than [minimum].
+ */
+internal fun cornerInset(cornerRadius: Int, controlRadius: Int, minimum: Int): Int =
+    maxOf(minimum, cornerRadius - controlRadius)
+
 /** Buttons shrink a little while pressed, then spring back. */
 internal fun View.pressMorph() {
     stateListAnimator = android.animation.StateListAnimator().apply {
@@ -356,7 +364,8 @@ internal fun View.pressMorph() {
 
 /**
  * A floating bottom sheet with a title, grouped rows and optional custom content. Rows close the sheet
- * before running their action, like an action sheet.
+ * before running their action, like an action sheet. With [back], the sheet shows ‹ at the top left and the
+ * system Back key returns to the previous sheet instead of closing everything.
  */
 internal object Sheet {
     fun show(
@@ -369,8 +378,10 @@ internal object Sheet {
         backdrop: Backdrop? = null,
         message: String? = null,
         actions: List<SheetAction> = emptyList(),
+        back: (() -> Unit)? = null,
     ): Dialog {
         val dialog = Dialog(context)
+        val goBack = back?.let { previous -> { dialog.dismiss(); previous() } }
         val body = context.column().apply {
             setPadding(context.dp(20), context.dp(10), context.dp(20), context.dp(20))
         }
@@ -382,6 +393,12 @@ internal object Sheet {
             bottomMargin = context.dp(12)
         })
         body.addView(context.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            goBack?.let { action ->
+                addView(context.iconButton(R.drawable.ic_chevron_left, "이전", palette) { action() }.apply {
+                    background = context.roundRect(palette.fill, 999f)
+                }, LinearLayout.LayoutParams(context.dp(36), context.dp(36)).apply { marginEnd = context.dp(10) })
+            }
             addView(context.text(title, R.dimen.text_title, palette.label, bold = true).apply {
                 isAccessibilityHeading = true
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -452,6 +469,13 @@ internal object Sheet {
             if (card.height > max) dialog.window?.setLayout(dialog.window!!.attributes.width, max)
         }
         onDismiss?.let { done -> dialog.setOnDismissListener { done() } }
+        goBack?.let { action ->
+            dialog.setOnKeyListener { _, keyCode, event ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP &&
+                    !event.isCanceled) { action(); true }
+                else keyCode == android.view.KeyEvent.KEYCODE_BACK
+            }
+        }
         dialog.show()
         return dialog
     }

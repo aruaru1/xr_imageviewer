@@ -24,7 +24,7 @@ internal data class CloudMediaDiagnostics(
     val pickerResolves: Boolean,
 ) {
     /** Plain text the user can copy and send. Contains no account or media information. */
-    fun report(appVersion: String): String = buildString {
+    fun report(appVersion: String, extra: List<String> = emptyList()): String = buildString {
         appendLine("XR Image Viewer $appVersion · 클라우드 미디어 진단")
         appendLine("기기: $device")
         appendLine("Android SDK: $sdkInt")
@@ -32,6 +32,7 @@ internal data class CloudMediaDiagnostics(
         photosApps.forEach { (pkg, version) -> appendLine("$pkg: ${version ?: "설치 안 됨"}") }
         appendLine("사진 선택기 설정 화면(ACTION_PICK_IMAGES_SETTINGS): ${if (pickerSettingsResolves) "있음" else "없음"}")
         append("시스템 사진 선택기(ACTION_PICK_IMAGES): ${if (pickerResolves) "있음" else "없음"}")
+        extra.forEach { append('\n').append(it) }
     }
 
     companion object {

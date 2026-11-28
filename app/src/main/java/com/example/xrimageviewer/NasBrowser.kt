@@ -27,7 +27,7 @@ internal class NasBrowser(
     private var connection: WebDav? = null
     private val folders = mutableListOf<HttpUrl>()
 
-    fun open() {
+    fun open(back: (() -> Unit)? = null) {
         val server = connection
         if (server != null) {
             browse(server)
@@ -49,6 +49,7 @@ internal class NasBrowser(
         }
         Sheet.show(activity, palette, "NAS · HTTPS WebDAV", content = fields,
             onDismiss = { password.text.clear() },
+            back = back,
             actions = listOf(
                 SheetAction("취소"),
                 SheetAction("연결", Emphasis.PRIMARY, closes = false) { sheet ->

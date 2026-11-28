@@ -29,7 +29,10 @@ internal class NetworkBrowser(
     private val folders = mutableListOf<NetworkEntry>()
     private var browsing: Job? = null
 
-    fun open() {
+    private var openBack: (() -> Unit)? = null
+
+    fun open(back: (() -> Unit)? = null) {
+        openBack = back
         val connected = server
         if (connected != null) {
             browse(connected)
@@ -38,7 +41,7 @@ internal class NetworkBrowser(
         Sheet.show(activity, (activity as? SheetHost)?.sheetPalette ?: Palette.viewer(activity), "NAS 연결", listOf(SheetSection(null, listOf(
             SheetItem("SMB 2 / 3", R.drawable.ic_lan, "서명된 연결로 공유 폴더 읽기", opensMore = true) { connect(true) },
             SheetItem("DLNA · 수동 주소", R.drawable.ic_dns, "미디어 서버의 장치 설명 주소", opensMore = true) { connect(false) },
-        ))))
+        ))), back = back)
     }
 
     private fun connect(smb: Boolean) {
@@ -62,6 +65,7 @@ internal class NetworkBrowser(
             message = if (smb) "서명된 연결을 사용합니다." else "서버의 사설 IP와 장치 설명 XML 주소를 입력하세요. HTTP 연결은 암호화되지 않습니다.",
             content = fields,
             onDismiss = { password?.text?.clear() },
+            back = { open(openBack) },
             actions = listOf(SheetAction("취소"), SheetAction("연결", Emphasis.PRIMARY, closes = false) { dialog ->
                 val connection = try {
                     if (share != null && username != null && domain != null && password != null) {

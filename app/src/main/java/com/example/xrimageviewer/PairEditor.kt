@@ -16,12 +16,15 @@ import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import androidx.lifecycle.lifecycleScope
 import com.example.stereoviewer.StereoAdjustment
 import com.example.stereoviewer.StereoImages
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -82,8 +85,8 @@ internal class PairEditor(
     private val y = slider("세로 이동")
     private val roll = slider("회전", PairSliders.roll)
     private val scale = slider("배율", PairSliders.scale)
-    private val leftButton = activity.action("왼쪽 사진 열기") { selected = 0; choose() }
-    private val rightButton = activity.action("오른쪽 사진 열기") { selected = 1; choose() }
+    private val leftButton = activity.action("왼쪽 사진 열기") { selected = 0; updateTrayTitle(); choose() }
+    private val rightButton = activity.action("오른쪽 사진 열기") { selected = 1; updateTrayTitle(); choose() }
     private val swapButton = activity.action("좌우 바꾸기") { swapped = !swapped; renderChanged() }
     private val autoButton = activity.action("자동 정렬") { startAlignment() }
     private val resetButton = activity.action("보정 초기화") {
@@ -96,6 +99,20 @@ internal class PairEditor(
     private val inspectButton = activity.action("입체 미리보기", true) { previewBitmap?.let(inspect) }
     private val reopenButton = activity.action("저장본 열기") { exported?.let(reopen) }
     private val backButton = activity.action("", onClick = dismiss).apply { contentDescription = "편집 닫기" }
+
+    // Photos imported from Google Photos: tap one to put it into the eye that is next.
+    private val trayTitle = activity.label("", 13)
+    private val trayRow = LinearLayout(activity).apply { orientation = HORIZONTAL }
+    private val tray = activity.column().apply {
+        visibility = View.GONE
+        addView(trayTitle, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
+        addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(trayRow)
+        }, LayoutParams(-1, -2))
+    }
+    private var trayFiles: List<File> = emptyList()
+    private var trayJob: Job? = null
     private val themeButton = activity.action("", onClick = { chooseTheme() }).apply { contentDescription = "테마" }
     /** Leading icons for the capsule buttons; null keeps a text-only button. */
     private val buttonIcons = mapOf(
@@ -154,6 +171,7 @@ internal class PairEditor(
             }, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         }, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
         card.addView(buttonRow(leftButton, rightButton), LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+        card.addView(tray, LayoutParams(-1, -2).apply { topMargin = activity.dp(12) })
         addView(card, LayoutParams(-1, -2))
         dock.setPadding(activity.dp(8), activity.dp(8), activity.dp(8), activity.dp(8))
         dock.addView(upperActions, LayoutParams(-1, -2))
@@ -246,7 +264,7 @@ internal class PairEditor(
             preview.background = rounded(matte, 0, 20)
         }
         title.setTextColor(colors.label)
-        for (label in listOf(status, geometry) + fineNames) label.setTextColor(colors.secondary)
+        for (label in listOf(status, geometry, trayTitle) + fineNames) label.setTextColor(colors.secondary)
         for (label in listOf(xValue, yValue, rollValue, scaleValue)) label.setTextColor(colors.label)
         for (label in eyeLabels) {
             label.setTextColor(colors.label)
@@ -532,9 +550,68 @@ internal class PairEditor(
         updateControls()
     }
 
+    /**
+     * Shows imported photos as thumbnails. With two photos and no originals yet, the first goes left and the
+     * second right right away; otherwise the user taps thumbnails to fill the next eye.
+     */
+    fun setTray(files: List<File>) {
+        trayFiles = files
+        trayJob?.cancel()
+        trayRow.removeAllViews()
+        tray.visibility = if (files.isEmpty()) View.GONE else View.VISIBLE
+        if (files.isEmpty()) return
+        val size = activity.dp(72)
+        val views = files.map { file ->
+            ImageView(activity).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = file.name
+                clipToOutline = true
+                background = activity.roundRect(palette.fill, activity.dp(12).toFloat())
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { useTrayPhoto(file) }
+                trayRow.addView(this, LayoutParams(size, size).apply { marginEnd = activity.dp(8) })
+            }
+        }
+        trayJob = activity.lifecycleScope.launch {
+            files.zip(views).forEach { (file, view) ->
+                val thumb = withContext(Dispatchers.IO) {
+                    try {
+                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                            val edge = maxOf(info.size.width, info.size.height).coerceAtLeast(1)
+                            val factor = (edge / (size * 2)).coerceAtLeast(1)
+                            decoder.setTargetSize(info.size.width / factor, info.size.height / factor)
+                        }
+                    } catch (_: IOException) {
+                        null
+                    }
+                }
+                view.setImageBitmap(thumb)
+            }
+        }
+        if (files.size >= 2 && slots[0] == null && slots[1] == null) {
+            loadPair(Uri.fromFile(files[0]), Uri.fromFile(files[1]))
+            selected = 0
+        }
+        updateTrayTitle()
+    }
+
+    private fun useTrayPhoto(file: File) {
+        if (io?.isActive == true) return
+        val eye = selected
+        load(eye, Uri.fromFile(file))
+        selected = 1 - eye
+        updateTrayTitle()
+    }
+
+    private fun updateTrayTitle() {
+        trayTitle.text = "가져온 사진 ${trayFiles.size}장 · 탭하면 ${if (selected == 0) "왼쪽" else "오른쪽"}에 넣습니다"
+    }
+
     fun close() {
         cancelAlignment()
         io?.cancel()
         render?.cancel()
+        trayJob?.cancel()
     }
 }

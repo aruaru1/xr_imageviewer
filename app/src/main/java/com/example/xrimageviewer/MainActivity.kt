@@ -290,6 +290,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 }
             }
             ViewerAction.RECENTER -> recenterSpace()
+            ViewerAction.CLOSE -> closeViewer()
             ViewerAction.SWAP_EYES -> { reversed = !reversed; showOutput() }
             ViewerAction.PLAY -> player?.let {
                 when {
@@ -299,6 +300,18 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 }
             }
         }
+    }
+
+    /** "‹ 뒤로" on the viewer: closes the picture and returns to the SBS editor or the home screen. */
+    private fun closeViewer() {
+        if (pairPreviewDialog != null) {
+            returnToPairEditor()
+            return
+        }
+        gallery.clearCurrent()
+        loading?.cancel()
+        replaceMedia()
+        if (wantsSpatial) exitSpace() else showOutput()
     }
 
     /** Applies a size or distance from the dock sliders or the picture's resize handles and remembers it. */

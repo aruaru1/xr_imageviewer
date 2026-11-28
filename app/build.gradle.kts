@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.xrimageviewer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.6.10"
+        versionCode = 21
+        versionName = "0.6.11"
     }
     // Release signing reads a local, uncommitted keystore.properties (storeFile, storePassword, keyAlias,
     // keyPassword). Without it the release build is produced unsigned, for Play App Signing upload keys

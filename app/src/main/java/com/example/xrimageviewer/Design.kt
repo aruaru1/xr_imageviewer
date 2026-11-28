@@ -347,6 +347,59 @@ internal fun Context.sheetField(palette: Palette, hint: String, inputType: Int) 
 internal fun cornerInset(cornerRadius: Int, controlRadius: Int, minimum: Int): Int =
     maxOf(minimum, cornerRadius - controlRadius)
 
+/** Minimum touch target for XR (hands and controllers): 56 dp tall rows, 28 dp thumbs. */
+internal const val XR_TARGET_DP = 56
+
+/**
+ * A slider with a large thumb and touch area. A tap anywhere on the track jumps there (SeekBar does this
+ * when the tap does not start a drag); [changed] receives every user change, including the -/+ steps of
+ * [stepperRow].
+ */
+internal fun android.widget.SeekBar.styleLarge(palette: Palette) {
+    minimumHeight = context.dp(XR_TARGET_DP)
+    minHeight = context.dp(XR_TARGET_DP)
+    thumb = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(palette.label)
+        setStroke(context.dp(2), palette.surface)
+        setSize(context.dp(28), context.dp(28))
+    }
+    thumbOffset = context.dp(14)
+    setPadding(context.dp(18), 0, context.dp(18), 0)
+    progressTintList = ColorStateList.valueOf(palette.label)
+    progressBackgroundTintList = ColorStateList.valueOf(palette.tertiary)
+}
+
+/** [slider] between − and + buttons that move it by one key step and report the change like a drag. */
+internal fun Context.stepperRow(slider: android.widget.SeekBar, palette: Palette, name: String, changed: (Int) -> Unit) = row().apply {
+    gravity = Gravity.CENTER_VERTICAL
+    fun step(direction: Int) = iconlessStep(if (direction < 0) "−" else "+", "$name ${if (direction < 0) "줄이기" else "늘리기"}",
+        palette) {
+        val next = (slider.progress + direction * slider.keyProgressIncrement.coerceAtLeast(1)).coerceIn(slider.min, slider.max)
+        if (next != slider.progress && slider.isEnabled) {
+            slider.progress = next
+            changed(next)
+        }
+    }
+    addView(step(-1), LinearLayout.LayoutParams(dp(44), dp(XR_TARGET_DP)))
+    addView(slider, LinearLayout.LayoutParams(0, -2, 1f))
+    addView(step(1), LinearLayout.LayoutParams(dp(44), dp(XR_TARGET_DP)))
+}
+
+private fun Context.iconlessStep(label: String, description: String, palette: Palette, onClick: () -> Unit) =
+    android.widget.TextView(this).apply {
+        text = label
+        contentDescription = description
+        gravity = Gravity.CENTER
+        textSize = 22f
+        setTextColor(palette.label)
+        isClickable = true
+        isFocusable = true
+        background = capsuleBackground(palette.copy(fill = Color.TRANSPARENT), Emphasis.PLAIN)
+        setOnClickListener { onClick() }
+        pressMorph()
+    }
+
 /** Buttons shrink a little while pressed, then spring back. */
 internal fun View.pressMorph() {
     stateListAnimator = android.animation.StateListAnimator().apply {

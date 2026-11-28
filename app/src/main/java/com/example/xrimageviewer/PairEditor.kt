@@ -139,7 +139,7 @@ internal class PairEditor(
                     addView(fineNames[index], LayoutParams(0, -2, 1f))
                     addView(value, LayoutParams(-2, -2))
                 })
-                addView(slider)
+                addView(activity.stepperRow(slider, palette, fineNames[index].text.toString()) { userAdjusted() })
             }
         addView(buttonRow(autoButton, resetButton), LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
         visibility = View.GONE
@@ -277,6 +277,7 @@ internal class PairEditor(
             label.setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))
         }
         for (slider in listOf(x, y, roll, scale)) {
+            slider.styleLarge(colors)
             slider.progressTintList = ColorStateList.valueOf(colors.focus)
             slider.thumbTintList = ColorStateList.valueOf(colors.focus)
             slider.progressBackgroundTintList = ColorStateList.valueOf(colors.separator)
@@ -353,13 +354,16 @@ internal class PairEditor(
             override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    cancelAlignment()
-                    if (status.text.toString() != "수동 조정") status.text = "수동 조정"
-                    renderChanged()
-                }
+                if (fromUser) userAdjusted()
             }
         })
+    }
+
+    /** A slider moved by the user (drag, tap or −/+): manual adjustment replaces the automatic one. */
+    private fun userAdjusted() {
+        cancelAlignment()
+        if (status.text.toString() != "수동 조정") status.text = "수동 조정"
+        renderChanged()
     }
 
     private fun updateControls() {
@@ -663,6 +667,11 @@ internal class PairEditor(
                 setTextColor(palette.label)
                 gravity = Gravity.END
             }
+            fun applyMirror(progress: Int) {
+                source.progress = progress
+                userAdjusted()
+                value.text = valueText(index)
+            }
             val mirror = SeekBar(activity).apply {
                 contentDescription = "오른쪽 사진 ${names[index]}"
                 max = source.max
@@ -670,19 +679,12 @@ internal class PairEditor(
                 progress = source.progress
                 keyProgressIncrement = source.keyProgressIncrement
                 isEnabled = source.isEnabled
-                progressTintList = ColorStateList.valueOf(palette.label)
-                thumbTintList = progressTintList
-                progressBackgroundTintList = ColorStateList.valueOf(palette.tertiary)
+                styleLarge(palette)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
                     override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
                     override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                        if (!fromUser) return
-                        source.progress = progress
-                        cancelAlignment()
-                        status.text = "수동 조정"
-                        renderChanged()
-                        value.text = valueText(index)
+                        if (fromUser) applyMirror(progress)
                     }
                 })
             }
@@ -690,7 +692,8 @@ internal class PairEditor(
                 gravity = Gravity.CENTER_VERTICAL
                 addView(activity.label(names[index], 12).apply { setTextColor(palette.secondary) },
                     LayoutParams(activity.dp(36), -2))
-                addView(mirror, LayoutParams(0, -2, 1f))
+                addView(activity.stepperRow(mirror, palette, "오른쪽 사진 ${names[index]}") { applyMirror(it) },
+                    LayoutParams(0, -2, 1f))
                 addView(value, LayoutParams(activity.dp(64), -2))
             }, LayoutParams(-1, -2))
         }

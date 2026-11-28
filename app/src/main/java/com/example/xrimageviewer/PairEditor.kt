@@ -128,7 +128,10 @@ internal class PairEditor(
     private val lowerActions = activity.row()
     private var dockColumns = 0
     private val fineNames = listOf("가로 기준", "세로 이동", "회전", "배율").map { activity.label(it, 14) }
+    /** Says which photo the sliders move: the right one is fitted to the left, which stays fixed. */
+    private val fineCaption = activity.label(ADJUST_CAPTION, 13)
     private val fineControls = activity.column().apply {
+        addView(fineCaption, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
         listOf(xValue to this@PairEditor.x, yValue to this@PairEditor.y, rollValue to roll, scaleValue to scale)
             .forEachIndexed { index, (value, slider) ->
                 addView(activity.row().apply {
@@ -145,6 +148,7 @@ internal class PairEditor(
         val opening = fineControls.visibility != View.VISIBLE
         fineControls.visibility = if (opening) View.VISIBLE else View.GONE
         fineButtonText(opening)
+        eyeLabels[1].text = if (opening) "오른쪽 눈 · 조정 대상" else "오른쪽 눈"
         applyTheme()
     }
 
@@ -264,7 +268,7 @@ internal class PairEditor(
             preview.background = rounded(matte, 0, 20)
         }
         title.setTextColor(colors.label)
-        for (label in listOf(status, geometry, trayTitle) + fineNames) label.setTextColor(colors.secondary)
+        for (label in listOf(status, geometry, trayTitle, fineCaption) + fineNames) label.setTextColor(colors.secondary)
         for (label in listOf(xValue, yValue, rollValue, scaleValue)) label.setTextColor(colors.label)
         for (label in eyeLabels) {
             label.setTextColor(colors.label)
@@ -499,6 +503,7 @@ internal class PairEditor(
                     StereoImages.combineAligned(left, right, adjustment, reverse, maxEdge = 1600)
                 }
                 previewBitmap = result
+                onPreviewRendered?.invoke(result)
                 preview.show(left, right, result)
                 refreshBackdrop()
                 geometry.visibility = View.GONE
@@ -562,7 +567,7 @@ internal class PairEditor(
         if (files.isEmpty()) return
         val size = activity.dp(72)
         val views = files.map { file ->
-            ImageView(activity).apply {
+            val thumb = ImageView(activity).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 contentDescription = file.name
                 clipToOutline = true
@@ -570,8 +575,21 @@ internal class PairEditor(
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { useTrayPhoto(file) }
-                trayRow.addView(this, LayoutParams(size, size).apply { marginEnd = activity.dp(8) })
             }
+            val save = activity.label("기기에 저장", 12).apply {
+                gravity = Gravity.CENTER
+                setTextColor(palette.accent)
+                contentDescription = "${file.name} 기기에 저장"
+                isClickable = true
+                isFocusable = true
+                minHeight = activity.dp(32)
+                setOnClickListener { saveTrayPhoto(file, this) }
+            }
+            trayRow.addView(activity.column().apply {
+                addView(thumb, LayoutParams(size, size))
+                addView(save, LayoutParams(size, -2))
+            }, LayoutParams(-2, -2).apply { marginEnd = activity.dp(8) })
+            thumb
         }
         trayJob = activity.lifecycleScope.launch {
             files.zip(views).forEach { (file, view) ->
@@ -596,6 +614,26 @@ internal class PairEditor(
         updateTrayTitle()
     }
 
+    /** Keeps one imported photo: a copy goes to Pictures/XR Image Viewer and survives the temporary cleanup. */
+    private fun saveTrayPhoto(file: File, button: android.widget.TextView) {
+        button.isEnabled = false
+        activity.lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    activity.savePhotoCopy(file)
+                    true
+                } catch (_: IOException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
+                }
+            }
+            button.text = if (saved) "저장됨" else "저장 실패"
+            button.isEnabled = !saved
+            status.text = if (saved) "사진 폴더의 \"$SAVED_PHOTOS_FOLDER\"에 저장했습니다." else "기기에 저장하지 못했습니다."
+        }
+    }
+
     private fun useTrayPhoto(file: File) {
         if (io?.isActive == true) return
         val eye = selected
@@ -608,6 +646,63 @@ internal class PairEditor(
         trayTitle.text = "가져온 사진 ${trayFiles.size}장 · 탭하면 ${if (selected == 0) "왼쪽" else "오른쪽"}에 넣습니다"
     }
 
+    /** Called with each newly rendered pair, so the 3D preview can follow adjustments live. */
+    var onPreviewRendered: ((Bitmap) -> Unit)? = null
+
+    /**
+     * Fine-adjust sliders for the Full Space preview dock. They mirror the editor's own sliders (same ranges and
+     * values) and re-render the pair as they move.
+     */
+    fun adjustPanel(palette: Palette): View = activity.column().apply {
+        addView(activity.label(ADJUST_CAPTION, 13).apply { setTextColor(palette.secondary) },
+            LayoutParams(-1, -2).apply { bottomMargin = activity.dp(4) })
+        val sources = listOf(this@PairEditor.x, this@PairEditor.y, roll, this@PairEditor.scale)
+        val names = listOf("가로", "세로", "회전", "배율")
+        sources.forEachIndexed { index, source ->
+            val value = activity.label(valueText(index), 12).apply {
+                setTextColor(palette.label)
+                gravity = Gravity.END
+            }
+            val mirror = SeekBar(activity).apply {
+                contentDescription = "오른쪽 사진 ${names[index]}"
+                max = source.max
+                min = source.min
+                progress = source.progress
+                keyProgressIncrement = source.keyProgressIncrement
+                isEnabled = source.isEnabled
+                progressTintList = ColorStateList.valueOf(palette.label)
+                thumbTintList = progressTintList
+                progressBackgroundTintList = ColorStateList.valueOf(palette.tertiary)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+                    override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+                    override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        source.progress = progress
+                        cancelAlignment()
+                        status.text = "수동 조정"
+                        renderChanged()
+                        value.text = valueText(index)
+                    }
+                })
+            }
+            addView(activity.row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(activity.label(names[index], 12).apply { setTextColor(palette.secondary) },
+                    LayoutParams(activity.dp(36), -2))
+                addView(mirror, LayoutParams(0, -2, 1f))
+                addView(value, LayoutParams(activity.dp(64), -2))
+            }, LayoutParams(-1, -2))
+        }
+    }
+
+    private fun valueText(index: Int) = when (index) {
+        0 -> "${x.progress} px"
+        1 -> "${y.progress} px"
+        2 -> "${roll.progress / 10f}°"
+        else -> "${scale.progress / 10f}%"
+    }
+
     fun close() {
         cancelAlignment()
         io?.cancel()
@@ -615,3 +710,5 @@ internal class PairEditor(
         trayJob?.cancel()
     }
 }
+
+private const val ADJUST_CAPTION = "오른쪽 사진을 왼쪽 사진에 맞춰 움직입니다. 왼쪽은 기준이라 그대로입니다."

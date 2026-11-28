@@ -467,6 +467,23 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         }
     }
 
+    /** Keeps a temporary Google Photos copy in Pictures/XR Image Viewer. */
+    private fun saveImportedPhoto(file: java.io.File) {
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    savePhotoCopy(file)
+                    true
+                } catch (_: java.io.IOException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
+                }
+            }
+            report(if (saved) "사진 폴더의 \"$SAVED_PHOTOS_FOLDER\"에 저장했습니다." else "기기에 저장하지 못했습니다.")
+        }
+    }
+
     /** XR panel geometry for layout reports: size, pixels and the system corner radius. */
     private fun panelDiagnostics(): List<String> {
         val panel = scene?.mainPanelEntity ?: return listOf("XR 패널: 없음(일반 화면)")
@@ -582,6 +599,11 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 showVideoOptions()
             })
             if (current != null) add(SheetItem("즐겨찾기 전환", R.drawable.ic_star) { gallery.favorite() })
+            gallery.currentFile()?.takeIf { it.path.contains("/google-photos/") }?.let { file ->
+                add(SheetItem("기기에 저장", R.drawable.ic_download, "Google 포토에서 가져온 사본을 사진 폴더에 보관") {
+                    saveImportedPhoto(file)
+                })
+            }
             add(SheetItem("기기 진단 정보", R.drawable.ic_description, "클라우드 미디어 지원 확인 · 복사 가능", opensMore = true) {
                 showCloudMediaDiagnostics(back = ::showViewingSettings)
             })
@@ -1130,7 +1152,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                         opensMore = true) { importGooglePhotosForEditor() },
                 ))))
             },
-            save = { export.launch("stereo-sbs.jpg") },
+            save = { export.launch(sbsFileName(java.time.LocalDateTime.now())) },
             reopen = { uri ->
                 dialog.dismiss()
                 savedPairUri = uri
@@ -1144,6 +1166,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 replaceMedia()
                 pairPreviewDialog = dialog
                 media = ViewerMedia.Photo("입체 미리보기", bitmap)
+                chrome.setPairAdjust(editor?.adjustPanel(viewerPalette))
                 report(if (scene == null) "이 기기에서는 한쪽 눈의 이미지가 표시됩니다." else "")
                 if (!wantsSpatial && scene != null) handleViewerAction(ViewerAction.SPACE) else showOutput()
             },
@@ -1151,11 +1174,19 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             themeChanged = { themeChanged() },
         )
         editor = panel
+        // While the pair is previewed in 3D, each new render replaces the picture so adjustments show live.
+        panel.onPreviewRendered = { bitmap ->
+            if (pairPreviewDialog === dialog) {
+                media = ViewerMedia.Photo("입체 미리보기", bitmap)
+                showOutput()
+            }
+        }
         editorDialog = dialog
         dialog.setContentView(ScrollView(this).apply { addView(panel) })
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         dialog.setOnDismissListener {
             panel.close()
+            chrome.setPairAdjust(null)
             googlePhotosFolder(EDITOR_PHOTOS).deleteRecursively()
             chrome.root.visibility = View.VISIBLE
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -1187,6 +1218,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     private fun returnToPairEditor() {
         val dialog = pairPreviewDialog ?: return
         pairPreviewDialog = null
+        chrome.setPairAdjust(null)
         replaceMedia()
         report("")
         if (wantsSpatial) exitSpace() else showOutput()

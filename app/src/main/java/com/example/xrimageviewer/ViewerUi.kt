@@ -39,3 +39,7 @@ internal fun spaceControls(
 /** Closing the SBS editor asks first only when photos are loaded and the current result is not saved. */
 internal fun needsDiscardConfirmation(loadedPhotos: Int, savedCurrentResult: Boolean): Boolean =
     loadedPhotos > 0 && !savedCurrentResult
+
+/** Suggested name for a saved SBS JPEG: says it is SBS and when it was made, e.g. `SBS_20261128_165055.jpg`. */
+internal fun sbsFileName(time: java.time.LocalDateTime): String =
+    "SBS_" + time.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", java.util.Locale.ROOT)) + ".jpg"

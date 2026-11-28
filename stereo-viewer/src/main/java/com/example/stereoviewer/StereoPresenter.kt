@@ -41,6 +41,7 @@ class StereoPresenter(
     private var videoListener: Player.Listener? = null
     private var quadAspect: Float? = null
     private var quadScale = 1f
+    private var drawnSize: IntSize2d? = null
 
     fun showImage(bitmap: Bitmap, layout: StereoLayout, swap: Boolean = false) =
         showImage(bitmap, MediaPresentation(layout), swap)
@@ -57,25 +58,47 @@ class StereoPresenter(
         val target = create(presentation, bitmap.width.toFloat() / bitmap.height, scale)
         try {
             target.setSurfacePixelDimensions(IntSize2d(bitmap.width, bitmap.height))
-            val surface = target.getSurface()
-            val canvas = surface.lockCanvas(null)
-            try {
-                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                val destination = Rect(0, 0, canvas.width, canvas.height)
-                if (swap && layout != StereoLayout.MONO) {
-                    canvas.drawBitmap(bitmap, eyeRect(bitmap.width, bitmap.height, layout, second = true),
-                        eyeRect(canvas.width, canvas.height, layout, second = false), paint)
-                    canvas.drawBitmap(bitmap, eyeRect(bitmap.width, bitmap.height, layout, second = false),
-                        eyeRect(canvas.width, canvas.height, layout, second = true), paint)
-                } else {
-                    canvas.drawBitmap(bitmap, null, destination, paint)
-                }
-            } finally {
-                surface.unlockCanvasAndPost(canvas)
-            }
+            drawnSize = IntSize2d(bitmap.width, bitmap.height)
+            draw(target, bitmap, layout, swap)
         } catch (failure: RuntimeException) {
             close()
             throw failure
+        }
+    }
+
+    private fun draw(target: SurfaceEntity, bitmap: Bitmap, layout: StereoLayout, swap: Boolean) {
+        val surface = target.getSurface()
+        val canvas = surface.lockCanvas(null)
+        try {
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            val destination = Rect(0, 0, canvas.width, canvas.height)
+            if (swap && layout != StereoLayout.MONO) {
+                canvas.drawBitmap(bitmap, eyeRect(bitmap.width, bitmap.height, layout, second = true),
+                    eyeRect(canvas.width, canvas.height, layout, second = false), paint)
+                canvas.drawBitmap(bitmap, eyeRect(bitmap.width, bitmap.height, layout, second = false),
+                    eyeRect(canvas.width, canvas.height, layout, second = true), paint)
+            } else {
+                canvas.drawBitmap(bitmap, null, destination, paint)
+            }
+        } finally {
+            surface.unlockCanvasAndPost(canvas)
+        }
+    }
+
+    /**
+     * Draws a new photo onto the existing surface when its pixel size and aspect match, so the picture can
+     * follow live edits without being recreated. Returns false when a new [showImage] is needed.
+     */
+    fun redraw(bitmap: Bitmap, presentation: MediaPresentation, swap: Boolean = false): Boolean {
+        val target = entity ?: return false
+        if (player != null || presentation.projection != Projection.FLAT) return false
+        val size = drawnSize ?: return false
+        if (size.width != bitmap.width || size.height != bitmap.height) return false
+        return try {
+            draw(target, bitmap, presentation.layout, swap)
+            true
+        } catch (_: RuntimeException) {
+            false
         }
     }
 
@@ -197,5 +220,6 @@ class StereoPresenter(
         player = null
         entity = null
         quadAspect = null
+        drawnSize = null
     }
 }

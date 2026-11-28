@@ -191,6 +191,9 @@ internal class GalleryController(
         playAt(next, slideshow)
     }
 
+    /** The current item's file when it is a local copy (for example a Google Photos import), else null. */
+    fun currentFile(): File? = queue.getOrNull(position)?.uri?.takeIf { it.scheme == "file" }?.path?.let(::File)
+
     fun favorite() {
         val entry = queue.getOrNull(position)
         if (entry == null) {

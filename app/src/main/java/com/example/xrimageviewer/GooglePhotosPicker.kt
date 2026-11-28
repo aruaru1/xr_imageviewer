@@ -51,6 +51,8 @@ internal class GooglePhotosPicker(
     private val activity: ComponentActivity,
     /** Context for this picker's dialogs, so they follow the SBS editor's theme. */
     private val dialogContext: () -> Context = { activity },
+    /** Short notices in the app's own themed status line instead of a system toast. */
+    private val notify: (String) -> Unit = { Toast.makeText(activity, it, Toast.LENGTH_SHORT).show() },
 ) {
     private val client = OkHttpClient.Builder().callTimeout(60, TimeUnit.SECONDS).followSslRedirects(false).build()
     private val api = "https://photospicker.googleapis.com/v1/".toHttpUrl()
@@ -178,7 +180,7 @@ internal class GooglePhotosPicker(
                 dialog.dismiss()
                 deleteSession(session, token)
                 if (photos.size < items.size) {
-                    Toast.makeText(activity, "영상 ${items.size - photos.size}개는 건너뛰었습니다.", Toast.LENGTH_SHORT).show()
+                    notify("영상 ${items.size - photos.size}개는 건너뛰었습니다.")
                 }
                 callback?.invoke(copied)
                 return@runRequest

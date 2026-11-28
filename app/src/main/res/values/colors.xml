@@ -68,4 +68,15 @@
     <color name="glass_accent">#FF8FBDFF</color>
     <color name="glass_on_accent">#FF0B1730</color>
     <color name="glass_accent_fill">#3D8FBDFF</color>
+    <!-- Glass/light: light tinted glass with dark text (contrast checked in GlassContrastTest). -->
+    <color name="glass_light_tint">#B8F4F6F9</color>
+    <color name="glass_light_tint_strong">#D9F4F6F9</color>
+    <color name="glass_light_fill">#14000000</color>
+    <color name="glass_light_separator">#24000000</color>
+    <color name="glass_light_label">#FF15181D</color>
+    <color name="glass_light_label_secondary">#FF333A45</color>
+    <color name="glass_light_label_tertiary">#FF5A6270</color>
+    <color name="glass_light_accent">#FF0A5BC4</color>
+    <color name="glass_light_on_accent">#FFFFFFFF</color>
+    <color name="glass_light_accent_fill">#260A5BC4</color>
 </resources>

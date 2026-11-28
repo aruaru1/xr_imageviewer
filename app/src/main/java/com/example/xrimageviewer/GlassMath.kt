@@ -5,13 +5,20 @@ package com.example.xrimageviewer
  * choice yet" (first run, or a value saved by older versions) and follows the system's dark setting.
  */
 internal enum class AppTheme(val title: String) {
-    SYSTEM("시스템"), LIGHT("라이트"), DARK("다크"), GLASS("글래스");
+    // GLASS keeps its stored name, so an existing "glass" choice becomes glass/dark.
+    SYSTEM("시스템"), LIGHT("라이트"), DARK("다크"), GLASS("글래스/다크"), GLASS_LIGHT("글래스/라이트");
+
+    /** Glass surfaces (dark or light tinted). */
+    val isGlass get() = this == GLASS || this == GLASS_LIGHT
+
+    /** Dark text on light surfaces: light, or light tinted glass. */
+    val isLight get() = this == LIGHT || this == GLASS_LIGHT
 
     companion object {
         const val KEY = "pair_theme"
 
-        /** The three themes people can pick, in picker order. */
-        val choices = listOf(LIGHT, DARK, GLASS)
+        /** The themes people can pick, in picker order. */
+        val choices = listOf(LIGHT, DARK, GLASS, GLASS_LIGHT)
 
         fun parse(stored: String?): AppTheme = entries.firstOrNull { it.name == stored } ?: SYSTEM
 

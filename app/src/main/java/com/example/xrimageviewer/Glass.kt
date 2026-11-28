@@ -46,16 +46,28 @@ internal data class GlassStyle(
     val darkTint: Int,
     val lightTint: Int,
     val adaptive: Boolean,
+    /**
+     * Tint in the glass/light theme. Strong enough that dark text keeps at least 4.5:1 contrast even over a
+     * black photo (see GlassContrastTest).
+     */
+    val lightThemeTint: Int = lightTint,
 ) {
     companion object {
         /** Toolbars, badges, small capsules over a photo: clear lens, light tint, adaptive text. */
-        val CONTROL = GlassStyle(1.5f, 14f, 0.45f, 12f, 0x29000000, 0x40FFFFFF, adaptive = true)
+        val CONTROL = GlassStyle(1.5f, 14f, 0.45f, 12f, 0x29000000, 0x40FFFFFF, adaptive = true,
+            lightThemeTint = 0xB3F4F6F9.toInt())
         /** Small capsules that carry text (status, format badge): a little more frost so words stay readable. */
-        val LABEL = GlassStyle(6f, 12f, 0.6f, 10f, 0x66000000, 0x80FFFFFF.toInt(), adaptive = true)
+        val LABEL = GlassStyle(6f, 12f, 0.6f, 10f, 0x66000000, 0x80FFFFFF.toInt(), adaptive = true,
+            lightThemeTint = 0xBFF4F6F9.toInt())
         /** Cards and docks in the SBS editor and Home tiles. */
-        val PANEL = GlassStyle(6f, 20f, 0.45f, 14f, 0x5C000000, 0x52FFFFFF, adaptive = false)
+        val PANEL = GlassStyle(6f, 20f, 0.45f, 14f, 0x5C000000, 0x52FFFFFF, adaptive = false,
+            lightThemeTint = 0xB8F4F6F9.toInt())
         /** Bottom sheets: dense text, so more frost and tint. */
-        val SHEET = GlassStyle(12f, 22f, 0.4f, 16f, 0x8C0B1018.toInt(), 0x8CF4F6F9.toInt(), adaptive = false)
+        val SHEET = GlassStyle(12f, 22f, 0.4f, 16f, 0x8C0B1018.toInt(), 0x8CF4F6F9.toInt(), adaptive = false,
+            lightThemeTint = 0xC7F4F6F9.toInt())
+
+        /** True in the glass/light theme: every glass surface is light tinted and carries dark text. */
+        @Volatile var lightTheme = false
     }
 }
 
@@ -233,15 +245,20 @@ internal class Backdrop {
         }
 
         /** An original, quiet colour field used where there is no photo behind the glass. */
-        fun aurora(): Bitmap {
+        /** The ambient field behind glass where there is no photo; pale pastels for the glass/light theme. */
+        fun aurora(light: Boolean = false): Bitmap {
             val bitmap = Bitmap.createBitmap(64, 40, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            canvas.drawColor(0xFF0B1220.toInt())
+            canvas.drawColor(if (light) 0xFFE8EDF4.toInt() else 0xFF0B1220.toInt())
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            for ((x, y, r, color) in listOf(
+            val blobs = if (light) listOf(
+                Blob(10f, 8f, 26f, 0x997FC8D6.toInt()), Blob(52f, 10f, 24f, 0x889DA2F0.toInt()),
+                Blob(34f, 36f, 26f, 0x77C9A4E6.toInt()), Blob(60f, 38f, 16f, 0x66F2B9A0),
+            ) else listOf(
                 Blob(10f, 8f, 26f, 0xCC1F7A8C.toInt()), Blob(52f, 10f, 24f, 0xAA4B4FBF.toInt()),
                 Blob(34f, 36f, 26f, 0x997A3FA6.toInt()), Blob(60f, 38f, 16f, 0x66D07A5A.toInt()),
-            )) {
+            )
+            for ((x, y, r, color) in blobs) {
                 paint.shader = RadialGradient(x, y, r, color, color and 0x00FFFFFF, Shader.TileMode.CLAMP)
                 canvas.drawCircle(x, y, r, paint)
             }
@@ -287,7 +304,11 @@ internal class GlassDrawable(
 
     val mode: GlassMode get() = glassMode(Build.VERSION.SDK_INT, backdrop?.bitmap != null || backdrop?.liveSource != null)
 
-    private fun tint() = if (light == true) style.lightTint else style.darkTint
+    private fun tint() = when {
+        GlassStyle.lightTheme -> style.lightThemeTint
+        light == true -> style.lightTint
+        else -> style.darkTint
+    }
 
     override fun draw(canvas: Canvas) {
         val bounds = bounds
@@ -318,6 +339,14 @@ internal class GlassDrawable(
     }
 
     private fun updateTone(originX: Float, originY: Float) {
+        if (GlassStyle.lightTheme) {
+            // Light glass is tinted enough for dark text everywhere, so text no longer follows the photo.
+            if (light != true) {
+                light = true
+                onTone?.let { callback -> host.post { callback(true) } }
+            }
+            return
+        }
         if (!style.adaptive) {
             light = false
             return

@@ -65,6 +65,13 @@ internal class ViewerOutput(
         }
         val normalized = request.forContent(next is ViewerMedia.Photo)
         val previous = options
+        val shown = media
+        if (shown is ViewerMedia.Photo && next is ViewerMedia.Photo && shown !== next && previous == normalized &&
+            normalized.inSpace && presenter?.redraw(next.bitmap, normalized.presentation, normalized.swap) == true
+        ) {
+            media = next
+            return
+        }
         if (media === next && previous != null) {
             if (previous == normalized) return
             if (normalized.changesOnlyPlacement(previous)) {

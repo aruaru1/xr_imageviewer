@@ -23,7 +23,7 @@ XR Image Viewer는 사용자가 직접 고른 사진·영상을 **기기 안에�
 | NAS 주소·사용자 이름·비밀번호 (WebDAV, SMB) | 사용자가 입력 | 해당 NAS에 직접 연결 | **저장하지 않음**. 연결 중 메모리에만 두고, 사용자가 입력한 NAS 외의 곳으로 보내지 않음 |
 | DLNA 서버 주소 | 사용자가 입력 | 같은 네트워크의 미디어 서버에 직접 연결 | 저장하지 않음 |
 | Google 계정 승인 토큰(OAuth, `photospicker.mediaitems.readonly`) | "Google 포토에서 가져오기"·"Google 포토에서 가져와 보기"를 누를 때 | Google Photos Picker로 사용자가 고른 사진만 가져옴 | 토큰은 저장하지 않음. 요청은 Google 서버로만 감 |
-| Google 포토에서 고른 사진의 사본 | 위와 같음 | SBS 편집 또는 감상 | 앱 전용 임시 공간(캐시)에만 복사. SBS 편집용은 편집을 닫으면, 감상용은 다음 가져오기 때 지우고, 앱을 새로 시작하면 모두 지움. 운영자나 다른 서비스로 보내지 않음 |
+| Google 포토에서 고른 사진의 사본 | 위와 같음 | SBS 편집 또는 감상 | 앱 전용 임시 공간(캐시)에만 복사. SBS 편집용은 편집을 닫으면, 감상용은 다음 가져오기 때 지우고, 앱을 새로 시작하면 모두 지움. 사용자가 "기기에 저장"을 누른 사진만 기기의 사진 폴더(XR Image Viewer)에 사본을 남김. 운영자나 다른 서비스로 보내지 않음 |
 | 머리 위치(헤드 트래킹) | Android XR 기기, '따라오기' 또는 파노라마 중심 맞추기 | 콘텐츠를 시야 앞에 배치 | 실시간으로만 쓰고 저장·전송하지 않음 |
 | 배경 음악 파일 | 사용자가 고름 | 슬라이드쇼 재생 | 기기 안에서만 재생 |
 
@@ -68,7 +68,7 @@ XR Image Viewer shows photos and videos that you choose and creates side-by-side
 | NAS address, user name and password (WebDAV, SMB) | You enter them | Connect directly to that NAS | **Not stored**. Kept in memory while connected, sent only to the NAS you entered |
 | DLNA server address | You enter it | Connect to a media server on your network | Not stored |
 | Google authorization token (OAuth, `photospicker.mediaitems.readonly`) | When you import from Google Photos | Fetch only the photos you pick through the Google Photos Picker | Token not stored; requests go only to Google |
-| Copies of photos picked in Google Photos | Same | SBS editing or viewing | Copied only to the app's private temporary storage (cache). SBS copies are deleted when the editor closes, viewing copies at the next import, and all copies when the app starts again. Never sent to the developer or other services |
+| Copies of photos picked in Google Photos | Same | SBS editing or viewing | Copied only to the app's private temporary storage (cache). SBS copies are deleted when the editor closes, viewing copies at the next import, and all copies when the app starts again. Only photos you save with "Save to device" are kept, in the Pictures/XR Image Viewer folder. Never sent to the developer or other services |
 | Head pose (head tracking) | Android XR devices, for "follow" or recentering panoramas | Place content in front of you | Used in real time only; not stored or shared |
 | Background music file | You pick it | Slideshow playback | Played on device only |
 

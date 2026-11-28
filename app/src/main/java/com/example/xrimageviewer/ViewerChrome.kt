@@ -220,6 +220,16 @@ internal class ViewerChrome(
         listOf(spacePrevious, spacePlay, spaceNext).forEach { addView(it, LinearLayout.LayoutParams(context.dp(48), context.dp(48))) }
     }
     private val spaceStatus = FrameLayout(context)
+    /** Holds the SBS editor's fine-adjust sliders while a pair is previewed in Full Space. */
+    private val pairAdjust = FrameLayout(context).apply { visibility = View.GONE }
+
+    /** Shows [panel] (from the SBS editor) in the Full Space dock, or removes it with null. */
+    fun setPairAdjust(panel: View?) {
+        pairAdjust.removeAllViews()
+        panel?.let { pairAdjust.addView(it, FrameLayout.LayoutParams(-1, -2)) }
+        pairAdjust.visibility = if (panel == null) View.GONE else View.VISIBLE
+    }
+
     /** Top edge of the Full Space dock inside the panel, in pixels; null until it is laid out. */
     fun spaceDockTop(): Int? = spaceDock.takeIf { page == Page.SPACE && it.height > 0 && it.parent != null }?.top
 
@@ -237,6 +247,7 @@ internal class ViewerChrome(
         addView(spaceTransport, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
         addView(spaceSizeGroup, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
         addView(spaceTools, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(12) })
+        addView(pairAdjust, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(12) })
         addView(context.row().apply {
             addView(spaceReturnToEditor, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = context.dp(8) })
             addView(leaveSpace, LinearLayout.LayoutParams(0, -2, 1f))
@@ -295,7 +306,8 @@ internal class ViewerChrome(
         spaceTransport.visibility = if (navigate || video) View.VISIBLE else View.GONE
 
         // Full Space dock
-        val tools = spaceControls.takeIf { inSpace && !editingPair }
+        // The SBS preview keeps size and distance; eye order is changed in the editor instead.
+        val tools = spaceControls.takeIf { inSpace }
         spaceSizeGroup.visibility = if (tools?.placement == null) View.GONE else View.VISIBLE
         tools?.placement?.let { placement ->
             size.progress = SpaceLayout.scaleToProgress(placement.scale)
@@ -304,7 +316,7 @@ internal class ViewerChrome(
             distanceValue.text = SpaceLayout.distanceLabel(placement.distance)
         }
         recenter.visibility = if (tools == null) View.GONE else View.VISIBLE
-        swapEyes.visibility = if (tools?.reversed == null) View.GONE else View.VISIBLE
+        swapEyes.visibility = if (tools?.reversed == null || editingPair) View.GONE else View.VISIBLE
         swapEyes.text = if (tools?.reversed == true) "눈 순서 복원" else "눈 순서 전환"
         spaceTools.visibility = recenter.visibility
         spaceReturnToEditor.visibility = if (editingPair) View.VISIBLE else View.GONE

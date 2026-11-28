@@ -1152,7 +1152,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                         opensMore = true) { importGooglePhotosForEditor() },
                 ))))
             },
-            save = { export.launch("stereo-sbs.jpg") },
+            save = { export.launch(sbsFileName(java.time.LocalDateTime.now())) },
             reopen = { uri ->
                 dialog.dismiss()
                 savedPairUri = uri

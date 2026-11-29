@@ -132,7 +132,28 @@ internal interface SheetHost {
 }
 
 /** An AlertDialog builder in the current app theme. */
-internal fun Context.alertBuilder() = android.app.AlertDialog.Builder((this as? SheetHost)?.dialogContext ?: this)
+internal fun Context.alertBuilder() = themedAlert((this as? SheetHost)?.dialogContext ?: this)
+
+/**
+ * An AlertDialog builder whose dialogs follow the app theme: light or dark text from [base]'s dialog theme, and
+ * in glass themes a glass sheet background (like [Sheet]) instead of the opaque system card.
+ */
+internal fun Context.themedAlert(base: Context): android.app.AlertDialog.Builder {
+    val host = this as? SheetHost
+    return object : android.app.AlertDialog.Builder(base) {
+        override fun create(): android.app.AlertDialog = super.create().also { dialog ->
+            val palette = host?.sheetPalette ?: return@also
+            if (!palette.glass) return@also
+            dialog.setOnShowListener {
+                val window = dialog.window ?: return@setOnShowListener
+                val decor = window.decorView
+                window.setBackgroundDrawable(GlassDrawable(decor, host.sheetBackdrop, base.px(R.dimen.radius_sheet).toFloat(),
+                    GlassStyle.SHEET))
+                window.setDimAmount(0.15f)
+            }
+        }
+    }
+}
 
 internal fun Context.px(dimen: Int): Int = resources.getDimensionPixelSize(dimen)
 

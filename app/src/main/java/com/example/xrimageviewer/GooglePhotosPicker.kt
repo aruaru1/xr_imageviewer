@@ -132,7 +132,7 @@ internal class GooglePhotosPicker(
         val session = sessions.newBuilder().addPathSegment(id).build()
         val prompt = if (pick.maxItems > 1) "Google 포토에서 사진을 여러 장 고른 뒤 \"완료\"를 누르세요. 자동으로 돌아와 가져옵니다."
             else "Google 포토에서 사진을 고른 뒤 \"완료\"를 누르세요. 자동으로 돌아와 가져옵니다."
-        val dialog = AlertDialog.Builder(dialogContext()).setTitle("Google 포토")
+        val dialog = activity.themedAlert(dialogContext()).setTitle("Google 포토")
             .setMessage(prompt)
             .setNeutralButton("선택 화면 다시 열기", null)
             .setNegativeButton("취소", null)
@@ -262,7 +262,7 @@ internal class GooglePhotosPicker(
 
     private fun showError(message: String) {
         if (!activity.isFinishing && !activity.isDestroyed) {
-            AlertDialog.Builder(dialogContext()).setTitle("Google 포토")
+            activity.themedAlert(dialogContext()).setTitle("Google 포토")
                 .setMessage(message).setPositiveButton("확인", null).show()
         }
     }

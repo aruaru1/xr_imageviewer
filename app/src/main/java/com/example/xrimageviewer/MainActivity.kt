@@ -467,7 +467,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
 
     /** Several Google Photos pictures into the SBS editor's tray (two go straight into left and right). */
     private fun importGooglePhotosForEditor() {
-        AlertDialog.Builder(editorDialogContext()).setTitle("Google 포토에서 SBS 원본 가져오기")
+        themedAlert(editorDialogContext()).setTitle("Google 포토에서 SBS 원본 가져오기")
             .setMessage("고른 사진만 이 기기의 임시 공간에 복사해 SBS 편집에 씁니다. 편집을 닫으면 지워지고, " +
                 "다른 서비스로 보내지 않습니다. JPEG 저장을 누르면 합성본만 저장됩니다.")
             .setNegativeButton("취소", null)
@@ -582,14 +582,14 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         }
         when (offer) {
             ShareOffer.VIEW -> gallery.adoptShared(items)
-            ShareOffer.MAKE_SBS -> AlertDialog.Builder(dialogContext).setTitle("공유된 사진 2장")
+            ShareOffer.MAKE_SBS -> themedAlert(dialogContext).setTitle("공유된 사진 2장")
                 .setMessage("첫 번째 사진을 왼쪽, 두 번째 사진을 오른쪽 원본으로 SBS를 만들 수 있습니다. 순서는 편집기에서 바꿀 수 있습니다.")
                 .setNegativeButton("그냥 보기") { _, _ -> gallery.adoptShared(items) }
                 .setPositiveButton("SBS로 만들기") { _, _ ->
                     openEditor()
                     editor?.loadPair(items[0], items[1])
                 }.show()
-            ShareOffer.USE_AS_EYE -> AlertDialog.Builder(editorDialogContext()).setTitle("공유된 사진")
+            ShareOffer.USE_AS_EYE -> themedAlert(editorDialogContext()).setTitle("공유된 사진")
                 .setItems(arrayOf("왼쪽 사진으로 사용", "오른쪽 사진으로 사용", "그냥 보기 (편집 닫기)")) { _, which ->
                     when (which) {
                         0, 1 -> intoEditor { it.load(which, items[0]) }
@@ -597,13 +597,13 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                     }
                 }
                 .setNegativeButton("취소", null).show()
-            ShareOffer.REPLACE_PAIR -> AlertDialog.Builder(editorDialogContext()).setTitle("공유된 사진 2장")
+            ShareOffer.REPLACE_PAIR -> themedAlert(editorDialogContext()).setTitle("공유된 사진 2장")
                 .setMessage("첫 번째 사진을 왼쪽, 두 번째 사진을 오른쪽 원본으로 바꿀 수 있습니다. 지금 조정한 값은 새 사진에 맞게 다시 맞춰집니다.")
                 .setNeutralButton("취소", null)
                 .setNegativeButton("그냥 보기 (편집 닫기)") { _, _ -> viewShared() }
                 .setPositiveButton("원본으로 사용") { _, _ -> intoEditor { it.loadPair(items[0], items[1]) } }
                 .show()
-            ShareOffer.CLOSE_EDITOR_TO_VIEW -> AlertDialog.Builder(editorDialogContext()).setTitle("공유된 미디어 열기")
+            ShareOffer.CLOSE_EDITOR_TO_VIEW -> themedAlert(editorDialogContext()).setTitle("공유된 미디어 열기")
                 .setMessage("공유 미디어를 열면 현재 SBS 편집이 닫힙니다.")
                 .setNegativeButton("편집 계속", null)
                 .setPositiveButton("열기") { _, _ -> viewShared() }

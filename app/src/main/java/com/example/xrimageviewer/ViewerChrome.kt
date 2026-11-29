@@ -536,6 +536,10 @@ internal class ViewerChrome(
             (tile.getChildAt(2) as? TextView)?.setTextColor(p.secondary)
         }
         for (tool in listOf(spacePrevious, spacePlay, spaceNext, spaceSettings, homeSettings, closeButton)) tool.drawable?.setTint(p.label)
+        // "‹ 뒤로" floats over the photo like the toolbar: a glass lens in glass themes, a soft fill otherwise.
+        closeButton.background = if (glass) surface(closeButton, 999f, onTone = { light ->
+            closeButton.drawable?.setTint(if (light) 0xFF15181D.toInt() else glassPalette.label)
+        }) else context.roundRect(palette.chrome, 999f)
         spaceDock.recolorSteppers(p)
         seek.progressTintList = android.content.res.ColorStateList.valueOf(p.label)
         seek.thumbTintList = seek.progressTintList

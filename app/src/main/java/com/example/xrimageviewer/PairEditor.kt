@@ -52,7 +52,9 @@ internal class PairEditor(
 
     /** What the editor's glass panels sample: a blurred copy of the photos being edited. */
     val backdrop = Backdrop()
-    private val aurora by lazy { Backdrop.aurora() }
+    private val auroraDark: android.graphics.Bitmap by lazy { Backdrop.aurora() }
+    private val auroraLight: android.graphics.Bitmap by lazy { Backdrop.aurora(light = true) }
+    private val aurora: Bitmap get() = if (theme == AppTheme.GLASS_LIGHT) auroraLight else auroraDark
     private val slots = arrayOfNulls<Bitmap>(2)
     private var selected = 0
     val selectedEye get() = selected
@@ -223,7 +225,7 @@ internal class PairEditor(
         }
     }
 
-    private fun isGlass() = theme == AppTheme.GLASS
+    private fun isGlass() = theme.isGlass
 
     private fun isDark() = theme == AppTheme.DARK || theme == AppTheme.GLASS
 
@@ -232,7 +234,11 @@ internal class PairEditor(
         if (isDark()) R.style.Theme_XrImageViewer_Dialog_EditorDark else R.style.Theme_XrImageViewer_Dialog_EditorLight)
 
     /** The editor's current Spatial Daylight palette, for sheets opened from it. */
-    val palette: Palette get() = if (isGlass()) Palette.glass(activity) else Palette.editor(activity, isDark())
+    val palette: Palette get() = when (theme) {
+        AppTheme.GLASS -> Palette.glass(activity)
+        AppTheme.GLASS_LIGHT -> Palette.glassLight(activity)
+        else -> Palette.editor(activity, isDark())
+    }
 
     /** True when closing would throw away loaded photos or adjustments that are not in a saved JPEG. */
     val needsCloseConfirmation: Boolean
@@ -273,8 +279,18 @@ internal class PairEditor(
         for (label in eyeLabels) {
             label.setTextColor(colors.label)
             label.textSize = 13f
-            label.background = activity.roundRect(if (isGlass()) 0x8C0D131D.toInt() else colors.surface, 999f)
+            label.background = activity.roundRect(when (theme) {
+                AppTheme.GLASS -> 0x8C0D131D.toInt()
+                AppTheme.GLASS_LIGHT -> 0xD9F4F6F9.toInt()
+                else -> colors.surface
+            }, 999f)
             label.setPadding(activity.dp(10), activity.dp(4), activity.dp(10), activity.dp(4))
+        }
+        recolorSteppers(colors)
+        for (index in 0 until trayRow.childCount) {
+            val cell = trayRow.getChildAt(index) as? LinearLayout ?: continue
+            (cell.getChildAt(0) as? ImageView)?.background = activity.roundRect(colors.fill, activity.dp(12).toFloat())
+            (cell.getChildAt(1) as? android.widget.TextView)?.setTextColor(colors.accent)
         }
         for (slider in listOf(x, y, roll, scale)) {
             slider.styleLarge(colors)

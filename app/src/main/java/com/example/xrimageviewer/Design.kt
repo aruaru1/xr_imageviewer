@@ -63,8 +63,21 @@ internal data class Palette(
         /** The viewer palette for a resolved [AppTheme]. */
         fun forTheme(context: Context, theme: AppTheme) = when (theme) {
             AppTheme.GLASS -> glass(context)
+            AppTheme.GLASS_LIGHT -> glassLight(context)
             AppTheme.LIGHT -> light(context)
             else -> viewer(context)
+        }
+
+        /** Light tinted glass with dark text (glass/light theme). */
+        fun glassLight(context: Context) = with(context) {
+            Palette(
+                Color.TRANSPARENT, getColor(R.color.glass_light_tint), getColor(R.color.glass_light_tint_strong),
+                getColor(R.color.glass_light_fill), getColor(R.color.glass_light_separator),
+                getColor(R.color.glass_light_label), getColor(R.color.glass_light_label_secondary),
+                getColor(R.color.glass_light_label_tertiary), getColor(R.color.glass_light_accent),
+                getColor(R.color.glass_light_on_accent), getColor(R.color.glass_light_accent_fill),
+                getColor(R.color.glass_light_label), dark = false, glass = true,
+            )
         }
         fun glass(context: Context) = with(context) {
             Palette(
@@ -119,7 +132,28 @@ internal interface SheetHost {
 }
 
 /** An AlertDialog builder in the current app theme. */
-internal fun Context.alertBuilder() = android.app.AlertDialog.Builder((this as? SheetHost)?.dialogContext ?: this)
+internal fun Context.alertBuilder() = themedAlert((this as? SheetHost)?.dialogContext ?: this)
+
+/**
+ * An AlertDialog builder whose dialogs follow the app theme: light or dark text from [base]'s dialog theme, and
+ * in glass themes a glass sheet background (like [Sheet]) instead of the opaque system card.
+ */
+internal fun Context.themedAlert(base: Context): android.app.AlertDialog.Builder {
+    val host = this as? SheetHost
+    return object : android.app.AlertDialog.Builder(base) {
+        override fun create(): android.app.AlertDialog = super.create().also { dialog ->
+            val palette = host?.sheetPalette ?: return@also
+            if (!palette.glass) return@also
+            dialog.setOnShowListener {
+                val window = dialog.window ?: return@setOnShowListener
+                val decor = window.decorView
+                window.setBackgroundDrawable(GlassDrawable(decor, host.sheetBackdrop, base.px(R.dimen.radius_sheet).toFloat(),
+                    GlassStyle.SHEET))
+                window.setDimAmount(0.15f)
+            }
+        }
+    }
+}
 
 internal fun Context.px(dimen: Int): Int = resources.getDimensionPixelSize(dimen)
 
@@ -386,8 +420,21 @@ internal fun Context.stepperRow(slider: android.widget.SeekBar, palette: Palette
     addView(step(1), LinearLayout.LayoutParams(dp(44), dp(XR_TARGET_DP)))
 }
 
+/** Marks −/+ step buttons so a theme change can recolour them (see [recolorSteppers]). */
+private const val STEPPER_TAG = "xr-stepper"
+
+/** Recolours every −/+ step button under this view for [palette], after a theme change. */
+internal fun View.recolorSteppers(palette: Palette) {
+    if (tag == STEPPER_TAG && this is android.widget.TextView) {
+        setTextColor(palette.label)
+        background = context.capsuleBackground(palette.copy(fill = Color.TRANSPARENT), Emphasis.PLAIN)
+    }
+    if (this is ViewGroup) for (index in 0 until childCount) getChildAt(index).recolorSteppers(palette)
+}
+
 private fun Context.iconlessStep(label: String, description: String, palette: Palette, onClick: () -> Unit) =
     android.widget.TextView(this).apply {
+        tag = STEPPER_TAG
         text = label
         contentDescription = description
         gravity = Gravity.CENTER

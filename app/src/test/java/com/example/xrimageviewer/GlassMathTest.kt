@@ -73,7 +73,7 @@ class GlassMathTest {
 
     @Test
     fun pickerOffersExactlyLightDarkGlass() {
-        assertEquals(listOf(AppTheme.LIGHT, AppTheme.DARK, AppTheme.GLASS), AppTheme.choices)
-        assertEquals(listOf("라이트", "다크", "글래스"), AppTheme.choices.map { it.title })
+        assertEquals(listOf(AppTheme.LIGHT, AppTheme.DARK, AppTheme.GLASS, AppTheme.GLASS_LIGHT), AppTheme.choices)
+        assertEquals(listOf("라이트", "다크", "글래스/다크", "글래스/라이트"), AppTheme.choices.map { it.title })
     }
 }

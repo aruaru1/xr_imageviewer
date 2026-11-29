@@ -63,6 +63,7 @@ internal class ViewerChrome(
     private val tiles = mutableListOf<View>()
     private lateinit var homeOpen: android.widget.Button
     private lateinit var homeTitle: TextView
+    private lateinit var homeSettings: ImageView
     private lateinit var homeSubtitle: TextView
     private val home = buildHome()
 
@@ -425,8 +426,10 @@ internal class ViewerChrome(
     /** What glass surfaces sample: the photo on the panel stage, or the ambient field on Home. */
     private val stageBackdrop = Backdrop()
     private val homeBackdrop = Backdrop()
-    private val aurora by lazy { Backdrop.aurora() }
-    private val glassPalette by lazy { Palette.glass(context) }
+    private val auroraDark: android.graphics.Bitmap by lazy { Backdrop.aurora() }
+    private val auroraLight: android.graphics.Bitmap by lazy { Backdrop.aurora(light = true) }
+    private val aurora: android.graphics.Bitmap get() = if (GlassStyle.lightTheme) auroraLight else auroraDark
+    private var glassPalette = Palette.glass(context)
 
     /** The backdrop for sheets opened over the current page; none in Full Space. */
     val sheetBackdrop: Backdrop?
@@ -458,8 +461,11 @@ internal class ViewerChrome(
 
     /** Applies a resolved theme (light, dark or glass) to every viewer surface, without rebuilding views. */
     fun applyTheme(theme: AppTheme) {
-        val enabled = theme == AppTheme.GLASS
-        palette = if (theme == AppTheme.LIGHT) Palette.light(context) else Palette.viewer(context)
+        val enabled = theme.isGlass
+        GlassStyle.lightTheme = theme == AppTheme.GLASS_LIGHT
+        glassPalette = if (theme == AppTheme.GLASS_LIGHT) Palette.glassLight(context) else Palette.glass(context)
+        palette = if (theme.isLight) Palette.light(context) else Palette.viewer(context)
+        applyPageBackground()
         if (glass != enabled) {
             glass = enabled
             stageBackdrop.liveSource = stage.takeIf { enabled }
@@ -529,7 +535,12 @@ internal class ViewerChrome(
             (tile.getChildAt(1) as? TextView)?.setTextColor(p.label)
             (tile.getChildAt(2) as? TextView)?.setTextColor(p.secondary)
         }
-        for (tool in listOf(spacePrevious, spacePlay, spaceNext, spaceSettings)) tool.drawable?.setTint(p.label)
+        for (tool in listOf(spacePrevious, spacePlay, spaceNext, spaceSettings, homeSettings, closeButton)) tool.drawable?.setTint(p.label)
+        // "‹ 뒤로" floats over the photo like the toolbar: a glass lens in glass themes, a soft fill otherwise.
+        closeButton.background = if (glass) surface(closeButton, 999f, onTone = { light ->
+            closeButton.drawable?.setTint(if (light) 0xFF15181D.toInt() else glassPalette.label)
+        }) else context.roundRect(palette.chrome, 999f)
+        spaceDock.recolorSteppers(p)
         seek.progressTintList = android.content.res.ColorStateList.valueOf(p.label)
         seek.thumbTintList = seek.progressTintList
         seek.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.tertiary)
@@ -645,7 +656,12 @@ internal class ViewerChrome(
         homeTitle = context.text("XR 미디어 뷰어", R.dimen.text_large_title, palette.label, bold = true).apply {
             isAccessibilityHeading = true
         }
-        column.addView(homeTitle)
+        homeSettings = tool(R.drawable.ic_tune, "설정", ViewerAction.SETTINGS)
+        column.addView(context.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(homeTitle, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(homeSettings, LinearLayout.LayoutParams(context.dp(XR_TARGET_DP), context.dp(XR_TARGET_DP)))
+        })
         homeSubtitle = context.text("사진이나 영상을 열어 감상하세요.", R.dimen.text_body, palette.secondary)
         column.addView(homeSubtitle,
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(8) })

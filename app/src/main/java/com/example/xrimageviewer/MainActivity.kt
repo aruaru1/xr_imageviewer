@@ -83,7 +83,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     override val sheetPalette: Palette get() = viewerPalette
     override val dialogContext: Context
         get() = ContextThemeWrapper(this,
-            if (theme == AppTheme.LIGHT) R.style.Theme_XrImageViewer_Dialog_Light else R.style.Theme_XrImageViewer_Dialog)
+            if (theme.isLight) R.style.Theme_XrImageViewer_Dialog_Light else R.style.Theme_XrImageViewer_Dialog)
     override val sheetBackdrop: Backdrop?
         get() = editor?.backdrop?.takeIf { editorDialog?.isShowing == true } ?: chrome.sheetBackdrop
 
@@ -150,7 +150,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     private val pairPhoto = registerForActivityResult(Contracts.PickVisualMedia()) { it?.let { editor?.load(it) } }
     private val pairFile = registerForActivityResult(Contracts.OpenDocument()) { it?.let { editor?.load(it) } }
     private val export = registerForActivityResult(Contracts.CreateDocument("image/jpeg")) { it?.let { editor?.write(it) } }
-    private val googlePhotos = GooglePhotosPicker(this, ::editorDialogContext)
+    private val googlePhotos = GooglePhotosPicker(this, ::editorDialogContext) { message -> report(message) }
 
     private val subtitle = registerForActivityResult(Contracts.OpenDocument()) { uri ->
         val video = player
@@ -252,6 +252,14 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             xrSession = session
             configureTracking()
             scene = session.sessionConnectors.filterIsInstance<Scene>().firstOrNull()
+            // The panel may be resized to any shape, landscape included: say so explicitly in case a launcher
+            // or an earlier version left a preferred (for example square or portrait) ratio on this activity.
+            try {
+                androidx.xr.scenecore.SpatialWindow.setPreferredAspectRatio(session, this,
+                    androidx.xr.scenecore.SpatialWindow.NO_PREFERRED_ASPECT_RATIO)
+            } catch (_: RuntimeException) {
+                // Older runtimes do not support the call; resizing then follows the system default.
+            }
             scene?.let {
                 spatialCapability = SpatialCapability.SPATIAL_3D_CONTENT in it.spatialCapabilities
                 it.addSpatialCapabilitiesChangedListener(mainExecutor, capabilitiesChanged)
@@ -448,7 +456,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             SheetAction("복사", Emphasis.PRIMARY) {
                 getSystemService(android.content.ClipboardManager::class.java)
                     .setPrimaryClip(android.content.ClipData.newPlainText("XR Image Viewer 진단", report))
-                android.widget.Toast.makeText(this, "진단 정보를 복사했습니다", android.widget.Toast.LENGTH_SHORT).show()
+                report("진단 정보를 복사했습니다")
             },
             SheetAction("닫기"),
         ), back = back)
@@ -459,7 +467,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
 
     /** Several Google Photos pictures into the SBS editor's tray (two go straight into left and right). */
     private fun importGooglePhotosForEditor() {
-        AlertDialog.Builder(editorDialogContext()).setTitle("Google 포토에서 SBS 원본 가져오기")
+        themedAlert(editorDialogContext()).setTitle("Google 포토에서 SBS 원본 가져오기")
             .setMessage("고른 사진만 이 기기의 임시 공간에 복사해 SBS 편집에 씁니다. 편집을 닫으면 지워지고, " +
                 "다른 서비스로 보내지 않습니다. JPEG 저장을 누르면 합성본만 저장됩니다.")
             .setNegativeButton("취소", null)
@@ -504,8 +512,9 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             val size = panel.size
             val px = panel.sizeInPixels
             val radiusDp = if (size.width > 0f) panel.cornerRadius / size.width * px.width / resources.displayMetrics.density else 0f
-            listOf("XR 패널: %.2f × %.2f m, %d × %d px, 모서리 반경 %.3f m (약 %.0f dp)".format(java.util.Locale.ROOT,
-                size.width, size.height, px.width, px.height, panel.cornerRadius, radiusDp))
+            listOf("XR 패널: %.2f × %.2f m (가로:세로 %.2f), %d × %d px, 모서리 반경 %.3f m (약 %.0f dp)".format(java.util.Locale.ROOT,
+                size.width, size.height, if (size.height > 0f) size.width / size.height else 0f, px.width, px.height,
+                panel.cornerRadius, radiusDp))
         } catch (_: RuntimeException) {
             listOf("XR 패널: 확인 실패")
         }
@@ -573,14 +582,14 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         }
         when (offer) {
             ShareOffer.VIEW -> gallery.adoptShared(items)
-            ShareOffer.MAKE_SBS -> AlertDialog.Builder(dialogContext).setTitle("공유된 사진 2장")
+            ShareOffer.MAKE_SBS -> themedAlert(dialogContext).setTitle("공유된 사진 2장")
                 .setMessage("첫 번째 사진을 왼쪽, 두 번째 사진을 오른쪽 원본으로 SBS를 만들 수 있습니다. 순서는 편집기에서 바꿀 수 있습니다.")
                 .setNegativeButton("그냥 보기") { _, _ -> gallery.adoptShared(items) }
                 .setPositiveButton("SBS로 만들기") { _, _ ->
                     openEditor()
                     editor?.loadPair(items[0], items[1])
                 }.show()
-            ShareOffer.USE_AS_EYE -> AlertDialog.Builder(editorDialogContext()).setTitle("공유된 사진")
+            ShareOffer.USE_AS_EYE -> themedAlert(editorDialogContext()).setTitle("공유된 사진")
                 .setItems(arrayOf("왼쪽 사진으로 사용", "오른쪽 사진으로 사용", "그냥 보기 (편집 닫기)")) { _, which ->
                     when (which) {
                         0, 1 -> intoEditor { it.load(which, items[0]) }
@@ -588,13 +597,13 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                     }
                 }
                 .setNegativeButton("취소", null).show()
-            ShareOffer.REPLACE_PAIR -> AlertDialog.Builder(editorDialogContext()).setTitle("공유된 사진 2장")
+            ShareOffer.REPLACE_PAIR -> themedAlert(editorDialogContext()).setTitle("공유된 사진 2장")
                 .setMessage("첫 번째 사진을 왼쪽, 두 번째 사진을 오른쪽 원본으로 바꿀 수 있습니다. 지금 조정한 값은 새 사진에 맞게 다시 맞춰집니다.")
                 .setNeutralButton("취소", null)
                 .setNegativeButton("그냥 보기 (편집 닫기)") { _, _ -> viewShared() }
                 .setPositiveButton("원본으로 사용") { _, _ -> intoEditor { it.loadPair(items[0], items[1]) } }
                 .show()
-            ShareOffer.CLOSE_EDITOR_TO_VIEW -> AlertDialog.Builder(editorDialogContext()).setTitle("공유된 미디어 열기")
+            ShareOffer.CLOSE_EDITOR_TO_VIEW -> themedAlert(editorDialogContext()).setTitle("공유된 미디어 열기")
                 .setMessage("공유 미디어를 열면 현재 SBS 편집이 닫힙니다.")
                 .setNegativeButton("편집 계속", null)
                 .setPositiveButton("열기") { _, _ -> viewShared() }
@@ -681,18 +690,18 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     private fun hideViewerBehindEditor() {
         chrome.root.visibility = View.INVISIBLE
         if (scene == null) window.setBackgroundDrawable(ColorDrawable(
-            if (theme == AppTheme.LIGHT) getColor(R.color.light_background) else getColor(R.color.viewer_background)))
+            if (theme.isLight) getColor(R.color.light_background) else getColor(R.color.viewer_background)))
     }
 
     private fun applySystemBars() {
-        val color = if (theme == AppTheme.LIGHT) getColor(R.color.light_background) else getColor(R.color.viewer_background)
+        val color = if (theme.isLight) getColor(R.color.light_background) else getColor(R.color.viewer_background)
         @Suppress("DEPRECATION")
         window.statusBarColor = color
         @Suppress("DEPRECATION")
         window.navigationBarColor = color
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = theme == AppTheme.LIGHT
-            isAppearanceLightNavigationBars = theme == AppTheme.LIGHT
+            isAppearanceLightStatusBars = theme.isLight
+            isAppearanceLightNavigationBars = theme.isLight
         }
     }
 

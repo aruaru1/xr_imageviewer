@@ -21,6 +21,10 @@ internal fun resolvePresentation(
     forced?.projection ?: if (projectionIndex <= 0) hint.projection else Projection.entries[projectionIndex - 1],
 )
 
+/** What the viewer shows: the pair preview is always flat SBS, whatever the last opened file used. */
+internal fun shownPresentation(pairPreview: Boolean, layout: StereoLayout, projection: Projection): MediaPresentation =
+    if (pairPreview) MediaPresentation(StereoLayout.SBS_FULL) else MediaPresentation(layout, projection)
+
 /** The presentation used to reopen a JPEG saved by the SBS pair editor. */
 internal val SAVED_PAIR_PRESENTATION = MediaPresentation(StereoLayout.SBS_FULL, Projection.FLAT)
 

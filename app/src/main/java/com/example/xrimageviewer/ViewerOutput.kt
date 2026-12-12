@@ -2,6 +2,7 @@ package com.example.xrimageviewer
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.net.Uri
 import android.view.Gravity
 import android.view.TextureView
 import android.widget.FrameLayout
@@ -17,7 +18,8 @@ import com.example.stereoviewer.eyeRect
 internal sealed interface ViewerMedia {
     val title: String
 
-    class Photo(override val title: String, val bitmap: Bitmap) : ViewerMedia
+    /** [source] is where this very picture was read from, when it is a file or content URI. */
+    class Photo(override val title: String, val bitmap: Bitmap, val source: Uri? = null) : ViewerMedia
     class Video(override val title: String, val player: ExoPlayer) : ViewerMedia
 }
 
@@ -66,8 +68,10 @@ internal class ViewerOutput(
         val normalized = request.forContent(next is ViewerMedia.Photo)
         val previous = options
         val shown = media
-        if (shown is ViewerMedia.Photo && next is ViewerMedia.Photo && shown !== next && previous == normalized &&
-            normalized.inSpace && presenter?.redraw(zoomedBitmap(next.bitmap, normalized), normalized.presentation,
+        // A new render of the pair being edited: same output, newer picture.
+        val liveUpdate = shown is ViewerMedia.Photo && next is ViewerMedia.Photo && shown !== next &&
+            previous == normalized && normalized.inSpace
+        if (liveUpdate && presenter?.redraw(zoomedBitmap(next.bitmap, normalized), normalized.presentation,
                 normalized.swap) == true
         ) {
             media = next
@@ -83,17 +87,19 @@ internal class ViewerOutput(
             }
         }
 
+        // An adjustment can change the picture's pixel size and need a new surface; the zoom stays.
+        val zoom = if (liveUpdate) zoomState else ZoomState()
         clear()
         media = next
         options = normalized
-        zoomState = ZoomState()
+        zoomState = zoom
         try {
             if (normalized.inSpace) {
                 val target = spatialPresenter(normalized)
                 presenter = target
                 when (next) {
                     is ViewerMedia.Photo -> target.showImage(
-                        next.bitmap, normalized.presentation, normalized.swap, normalized.scale,
+                        zoomedBitmap(next.bitmap, normalized), normalized.presentation, normalized.swap, normalized.scale,
                     )
                     is ViewerMedia.Video -> target.showVideo(next.player, normalized.presentation, normalized.scale)
                 }

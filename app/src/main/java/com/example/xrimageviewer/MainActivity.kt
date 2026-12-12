@@ -99,8 +99,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
 
     /** Metres from the viewer chosen on the dock; null keeps the default (panel plane or follow distance). */
     private var spaceDistance: Float? = null
-    private val presentation get() = if (pairPreviewDialog != null) MediaPresentation(StereoLayout.SBS_FULL)
-        else MediaPresentation(layout, projectionMode)
+    /** What is on screen now. The pair preview ignores the viewing settings of the last opened file. */
+    private val presentation get() = shownPresentation(pairPreviewDialog != null, layout, projectionMode)
     private var localVideoUri: Uri? = null
     private var xrSession: Session? = null
     private var panoramaPose: Pose? = null
@@ -178,7 +178,9 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         output = ViewerOutput(chrome.stage, ::createSpatialPresenter, ::spatialPose)
         gallery.openMenu = ::showSources
         chrome.onSpaceZoom = { value -> applyZoom(output.zoomState.copy(zoom = value).clamped()) }
-        if (savedInstanceState == null) java.io.File(cacheDir, "google-photos").deleteRecursively()
+        // Another window of the app (sharing opens one) may still be using its copies.
+        if (savedInstanceState == null && liveViewers == 0) googlePhotosRoot.deleteRecursively()
+        liveViewers++
         chrome.onSpacePlacement = { scale, distance -> setSpacePlacement(scale, distance) }
         chrome.onSpaceDockMoved = { output.replace() }
         getPreferences(0).let { prefs ->
@@ -332,7 +334,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     }
 
     private fun recenterSpace() {
-        if (projectionMode == Projection.FLAT) {
+        if (presentation.projection == Projection.FLAT) {
             spaceScale = SpaceLayout.DEFAULT_SCALE
             spaceDistance = null
             getPreferences(0).edit().remove(SpaceLayout.SCALE_KEY).remove(SpaceLayout.DISTANCE_KEY).apply()
@@ -463,7 +465,20 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     }
 
     /** Temporary copies of Google Photos picks; deleted when the editor closes and on the next app start. */
-    private fun googlePhotosFolder(purpose: String) = java.io.File(cacheDir, "google-photos/$purpose")
+    private fun googlePhotosFolder(purpose: String) = java.io.File(googlePhotosRoot, "$importOwner/$purpose")
+
+    /** Each window keeps its copies apart, so closing the editor in one does not empty another. */
+    private val importOwner = java.util.UUID.randomUUID().toString()
+
+    /** A folder of its own for each import, so cancelling or failing never touches the copies already here. */
+    private fun newImportFolder(purpose: String) =
+        java.io.File(googlePhotosFolder(purpose), java.util.UUID.randomUUID().toString())
+
+    /** After a finished import, drops earlier copies that the list being viewed no longer needs. */
+    private fun dropOldImports(purpose: String, current: java.io.File) {
+        googlePhotosFolder(purpose).listFiles().orEmpty()
+            .filter { it != current && !gallery.isViewing(it) }.forEach { it.deleteRecursively() }
+    }
 
     /** Several Google Photos pictures into the SBS editor's tray (two go straight into left and right). */
     private fun importGooglePhotosForEditor() {
@@ -473,17 +488,21 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             .setNegativeButton("취소", null)
             .setPositiveButton("Google 계정 선택") { _, _ ->
                 val target = editor ?: return@setPositiveButton
-                val folder = googlePhotosFolder(EDITOR_PHOTOS).apply { deleteRecursively() }
+                val folder = newImportFolder(EDITOR_PHOTOS)
                 googlePhotos.start(GooglePhotosPicker.MAX_ITEMS, folder) { photos ->
-                    if (editor === target) target.setTray(photos.map { it.file })
+                    if (editor === target) {
+                        target.setTray(photos.map { it.file })
+                        dropOldImports(EDITOR_PHOTOS, folder)
+                    } else folder.deleteRecursively()
                 }
             }.show()
     }
 
     /** Several Google Photos pictures opened in the viewer as a list. */
     private fun importGooglePhotosForViewing() {
-        val folder = googlePhotosFolder(VIEWER_PHOTOS).apply { deleteRecursively() }
+        val folder = newImportFolder(VIEWER_PHOTOS)
         googlePhotos.start(GooglePhotosPicker.MAX_ITEMS, folder) { photos ->
+            dropOldImports(VIEWER_PHOTOS, folder)
             gallery.adoptShared(photos.map { android.net.Uri.fromFile(it.file) })
         }
     }
@@ -622,7 +641,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
             })
             if (current != null) add(SheetItem("즐겨찾기 전환", R.drawable.ic_star) { gallery.favorite() })
             if (gallery.isSlideshowActive()) add(gallery.slideshowToggle())
-            gallery.currentFile()?.takeIf { it.path.contains("/google-photos/") }?.let { file ->
+            // The photo on screen, not the next one that may still be loading.
+            (current as? ViewerMedia.Photo)?.source?.localFile()?.takeIf { it.isInside(googlePhotosRoot) }?.let { file ->
                 add(SheetItem("기기에 저장", R.drawable.ic_download, "Google 포토에서 가져온 사본을 사진 폴더에 보관") {
                     saveImportedPhoto(file)
                 })
@@ -741,6 +761,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
     }
 
     private fun createSpatialPresenter(options: ViewerRenderOptions): StereoPresenter {
+        // A new picture surface never gets the end of a press that began on the old one.
+        zoomGesture.reset()
         val session = requireNotNull(xrSession)
         val activeScene = requireNotNull(scene)
         return if (options.follow) {
@@ -779,7 +801,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         val pitch = kotlin.math.asin(direction.y.coerceIn(-1f, 1f))
         val origin = event.origin
         val next = zoomGesture.onEvent(output.zoomState, pointer, action, floatArrayOf(origin.x, origin.y, origin.z),
-            floatArrayOf(yaw, pitch, 0f), shownDistance(followActive(followMode, wantsSpatial, projectionMode) && tracking),
+            floatArrayOf(yaw, pitch, 0f), shownDistance(followActive(followMode, wantsSpatial, presentation.projection) && tracking),
             size.width, size.height) ?: return
         runOnUiThread { applyZoom(next) }
     }
@@ -978,7 +1000,7 @@ internal class MainActivity : ComponentActivity(), SheetHost {
                 return@launch
             }
             replaceMedia()
-            media = ViewerMedia.Photo(name, result)
+            media = ViewerMedia.Photo(name, result, uri)
             forcedPresentation = forced
             updateHint(infer())
             report("${result.width} × ${result.height} · 사진")
@@ -1099,7 +1121,8 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         chrome.show(current?.title, video != null, scene != null, wantsSpatial, inSpace,
             detection + formatLabel + projectionLabel, editingPair = pairPreviewDialog != null,
             navigation = gallery.navigation(),
-            spaceControls = spaceControls(inSpace, projectionMode, current is ViewerMedia.Photo, layout, reversed,
+            spaceControls = spaceControls(inSpace, request.presentation.projection,
+                current is ViewerMedia.Photo, request.presentation.layout, reversed,
                 SpacePlacement(spaceScale, shownDistance(request.follow),
                     output.zoomState.zoom.takeIf { current is ViewerMedia.Photo })))
         chrome.contentChanged()
@@ -1314,11 +1337,15 @@ internal class MainActivity : ComponentActivity(), SheetHost {
         googlePhotos.close()
         gallery.close()
         replaceMedia()
+        liveViewers--
         super.onDestroy()
     }
 }
 
 /** Followed flat content sits this far in front of the head, in metres. */
+
+/** Windows of this app alive in the process. */
+private var liveViewers = 0
 
 private const val EDITOR_PHOTOS = "editor"
 private const val VIEWER_PHOTOS = "viewer"

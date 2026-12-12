@@ -415,12 +415,14 @@ internal class PairEditor(
 
     private fun load(reads: Map<Int, () -> Bitmap>) {
         if (io?.isActive == true) return
-        cancelAlignment()
-        render?.cancel()
-        render = null
         io = activity.lifecycleScope.launch {
             try {
-                for ((eye, read) in reads) slots[eye] = withContext(Dispatchers.IO) { read() }
+                // Read everything first: when one photo fails, the pair on screen stays as it was.
+                val loaded = withContext(Dispatchers.IO) { reads.mapValues { (_, read) -> read() } }
+                cancelAlignment()
+                render?.cancel()
+                render = null
+                loaded.forEach { (eye, bitmap) -> slots[eye] = bitmap }
                 leftButton.text = if (slots[0] == null) "왼쪽 사진 열기" else "왼쪽 다시 선택"
                 rightButton.text = if (slots[1] == null) "오른쪽 사진 열기" else "오른쪽 다시 선택"
                 val left = slots[0]
@@ -526,17 +528,30 @@ internal class PairEditor(
                 onPreviewRendered?.invoke(result)
                 preview.show(left, right, result)
                 refreshBackdrop()
-                geometry.visibility = View.GONE
+                showOverlap(true)
             } catch (_: IOException) {
                 previewBitmap = null
                 if (reverse) preview.show(right, left) else preview.show(left, right)
-                geometry.text = "사진이 겹치도록 가로·세로 위치를 조정하세요."
-                geometry.visibility = View.VISIBLE
+                showOverlap(false)
             }
             render = null
             updateControls()
         }
         updateControls()
+    }
+
+    /** Tells the editor and the Full Space sliders whether the two photos still overlap. */
+    private fun showOverlap(overlaps: Boolean) {
+        geometry.text = if (overlaps) "" else "사진이 겹치도록 가로·세로 위치를 조정하세요."
+        geometry.visibility = if (overlaps) View.GONE else View.VISIBLE
+        showAdjustCaption(overlaps)
+    }
+
+    private fun showAdjustCaption(overlaps: Boolean) {
+        val (caption, palette) = adjustCaption ?: return
+        val text = if (overlaps) ADJUST_CAPTION else NO_OVERLAP_CAPTION
+        if (caption.text.toString() != text) caption.text = text
+        caption.setTextColor(if (overlaps) palette.secondary else palette.label)
     }
 
     fun write(uri: Uri) {
@@ -669,13 +684,20 @@ internal class PairEditor(
     /** Called with each newly rendered pair, so the 3D preview can follow adjustments live. */
     var onPreviewRendered: ((Bitmap) -> Unit)? = null
 
+    /** The line above the Full Space sliders, which turns into a warning when the photos no longer overlap. */
+    private var adjustCaption: Pair<android.widget.TextView, Palette>? = null
+
     /**
      * Fine-adjust sliders for the Full Space preview dock. They mirror the editor's own sliders (same ranges and
      * values) and re-render the pair as they move.
      */
     fun adjustPanel(palette: Palette): View = activity.column().apply {
-        addView(activity.label(ADJUST_CAPTION, 13).apply { setTextColor(palette.secondary) },
-            LayoutParams(-1, -2).apply { bottomMargin = activity.dp(4) })
+        val caption = activity.label(ADJUST_CAPTION, 13).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        adjustCaption = caption to palette
+        showAdjustCaption(geometry.visibility != View.VISIBLE)
+        addView(caption, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(4) })
         val sources = listOf(this@PairEditor.x, this@PairEditor.y, roll, this@PairEditor.scale)
         val names = listOf("가로", "세로", "회전", "배율")
         sources.forEachIndexed { index, source ->
@@ -730,4 +752,5 @@ internal class PairEditor(
     }
 }
 
+private const val NO_OVERLAP_CAPTION = "사진이 겹치지 않아 미리보기를 갱신하지 못했습니다. 가로·세로를 되돌려 주세요."
 private const val ADJUST_CAPTION = "오른쪽 사진을 왼쪽 사진에 맞춰 움직입니다. 왼쪽은 기준이라 그대로입니다."

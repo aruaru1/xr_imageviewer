@@ -82,9 +82,26 @@ internal class GalleryController(
         select(uris, false)
     }
     private val filesPicker = activity.registerForActivityResult(Contracts.OpenMultipleDocuments()) { uris ->
-        val (zips, media) = uris.partition { isZip(it) }
-        zips.firstOrNull()?.let(::importZip)
-        if (media.isNotEmpty()) select(media, true)
+        if (uris.isNotEmpty()) openFiles(uris.distinct())
+    }
+
+    /** Opens every chosen file in one list; ZIPs are unpacked in their place among the photos and videos. */
+    private fun openFiles(uris: List<Uri>) {
+        load("선택한 항목 읽는 중…") {
+            var zips = 0
+            val opened = openAll(uris, ::isZip, { describe(it, if (persist(it)) it else null) }) { uri ->
+                zips++
+                withContext(Dispatchers.Main) { report("ZIP 가져오는 중…") }
+                importedEntries(importGalleryZip(resolver, uri, importedRoot))
+            }
+            // Nothing to show: report why, the same way as for a single file.
+            if (opened.entries.isEmpty()) opened.failures.firstOrNull()?.let { throw it }
+            val failed = if (opened.failures.isEmpty()) "" else " · ZIP ${opened.failures.size}개는 열지 못함"
+            withContext(Dispatchers.Main) {
+                val onlyZip = zips == uris.size && zips == 1
+                showEntries((if (onlyZip) "가져온 갤러리" else "선택한 미디어") + failed, opened.entries, keepOrder = !onlyZip)
+            }
+        }
     }
 
     private fun isZip(uri: Uri): Boolean {
@@ -213,13 +230,17 @@ internal class GalleryController(
         playAt(next, slideshow)
     }
 
-    /** The current item's file when it is a local copy (for example a Google Photos import), else null. */
-    fun currentFile(): File? = queue.getOrNull(position)?.uri?.takeIf { it.scheme == "file" }?.path?.let(::File)
+    /** True while the list being viewed still shows files from [folder]. */
+    fun isViewing(folder: File): Boolean = queue.any { it.uri.localFile()?.isInside(folder) == true }
 
     fun favorite() {
         val entry = queue.getOrNull(position)
         if (entry == null) {
             report("즐겨찾기에 추가할 항목을 먼저 여세요.")
+            return
+        }
+        if (isTemporary(entry)) {
+            report("Google 포토에서 가져온 사본은 임시 파일입니다. 기기에 저장한 뒤 그 파일을 열어 추가하세요.")
             return
         }
         if (!stillAccessible(entry)) {
@@ -556,6 +577,9 @@ internal class GalleryController(
         return resolver.persistedUriPermissions.any { it.uri == grant && it.isReadPermission }
     }
 
+    /** Google Photos copies are deleted on the next app start, so they are never remembered across runs. */
+    private fun isTemporary(entry: GalleryEntry) = entry.uri.localFile()?.isInside(activity.googlePhotosRoot) == true
+
     private fun readEntries(key: String): List<GalleryEntry> {
         val raw = settings.getString(key, null) ?: return emptyList()
         return try {
@@ -565,7 +589,7 @@ internal class GalleryController(
                 GalleryEntry(Uri.parse(item.getString("uri")), item.getString("name"),
                     item.optString("mime").ifBlank { null }, item.optLong("time"),
                     item.optString("grant").ifBlank { null }?.let(Uri::parse))
-            }
+            }.filterNot(::isTemporary)
         } catch (_: JSONException) {
             emptyList()
         }
@@ -573,7 +597,7 @@ internal class GalleryController(
 
     private fun writeEntries(key: String, entries: List<GalleryEntry>) {
         val array = JSONArray()
-        entries.forEach { entry ->
+        entries.filterNot(::isTemporary).forEach { entry ->
             array.put(JSONObject().put("uri", entry.uri.toString()).put("name", entry.name)
                 .put("mime", entry.mimeType.orEmpty()).put("time", entry.modified)
                 .put("grant", entry.grantUri?.toString().orEmpty()))
@@ -602,6 +626,35 @@ internal class GalleryController(
             }
         }
     }
+}
+
+internal class OpenedFiles<E>(val entries: List<E>, val failures: List<Exception>)
+
+/** Describes plain files and unpacks archives in the chosen order. One bad archive does not lose the rest. */
+internal suspend fun <S, E> openAll(
+    sources: List<S>,
+    isArchive: (S) -> Boolean,
+    describe: (S) -> E,
+    unpack: suspend (S) -> List<E>,
+): OpenedFiles<E> {
+    val entries = mutableListOf<E>()
+    val failures = mutableListOf<Exception>()
+    for (source in sources) {
+        if (!isArchive(source)) {
+            entries += describe(source)
+            continue
+        }
+        try {
+            entries += unpack(source)
+        } catch (failure: IOException) {
+            failures += failure
+        } catch (failure: SecurityException) {
+            failures += failure
+        } catch (failure: IllegalArgumentException) {
+            failures += failure
+        }
+    }
+    return OpenedFiles(entries, failures)
 }
 
 internal fun mediaMime(name: String, supplied: String?): String? {

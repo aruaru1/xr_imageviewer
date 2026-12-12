@@ -25,7 +25,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,6 +40,32 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONException
 import org.json.JSONObject
+
+/** Temporary copies of Google Photos picks, one folder per import; cleared on the next app start. */
+internal val Context.googlePhotosRoot: File get() = File(cacheDir, "google-photos")
+
+internal fun File.isInside(folder: File): Boolean = path.startsWith(folder.path + File.separator)
+
+internal fun Uri.localFile(): File? = if (scheme == "file") path?.let(::File) else null
+
+/** An HTTP answer from Google Photos other than success. */
+internal class PickerHttpError(val status: Int) : IOException("HTTP $status") {
+    /** Busy or failing servers may answer on the next try; a rejected or expired request will not. */
+    val temporary get() = status == 429 || status >= 500
+}
+
+/** Runs [block] again after connection errors, up to [attempts] times in all. */
+internal suspend fun <T> retryConnection(attempts: Int, waitMs: Long, block: suspend () -> T): T {
+    repeat(attempts - 1) {
+        try {
+            return block()
+        } catch (failure: IOException) {
+            if (failure is PickerHttpError && !failure.temporary) throw failure
+        }
+        delay(waitMs)
+    }
+    return block()
+}
 
 /** A photo copied from Google Photos into the app's temporary storage. */
 internal data class PickedPhoto(val file: File, val name: String)
@@ -77,8 +105,8 @@ internal class GooglePhotosPicker(
     }
 
     /**
-     * Starts a pick of up to [maxItems] photos (videos are skipped), copied into [folder]. The caller owns the
-     * folder and deletes it when the copies are no longer needed.
+     * Starts a pick of up to [maxItems] photos (videos are skipped), copied into the new [folder]. After
+     * [onPhotos] the caller owns the folder; when the pick is cancelled or fails it is removed here.
      */
     fun start(maxItems: Int, folder: File, onPhotos: (List<PickedPhoto>) -> Unit) {
         if (deliver != null) return
@@ -143,6 +171,7 @@ internal class GooglePhotosPicker(
                 waiting = null
                 deliver = null
                 job?.cancel()
+                client.dispatcher.cancelAll()
                 deleteSession(session, token)
             }
         }
@@ -158,32 +187,52 @@ internal class GooglePhotosPicker(
         openLink()
         runRequest {
             var delayMs = interval
-            while (isActive) {
+            var delivered = false
+            try { while (isActive) {
                 delay(delayMs)
-                val state = apiCall(session, token)
+                // The connection often drops for a moment while the browser is in front.
+                val state = retryConnection(POLL_ATTEMPTS, delayMs) { apiCall(session, token) }
                 delayMs = state.recommendedInterval(delayMs)
                 if (!state.optBoolean("mediaItemsSet")) continue
-                val items = listItems(id, token)
+                val items = retryConnection(3, 1_000) { listItems(id, token) }
                 val photos = items.filter { it.mimeType.startsWith("image/") }.take(pick.maxItems)
                 if (photos.isEmpty()) {
                     failRequest("사진을 선택하세요. 영상은 Google 포토 앱에서 공유로 보내 주세요.")
                     return@runRequest
                 }
                 pick.folder.mkdirs()
-                val copied = photos.mapIndexed { index, item ->
+                val copied = photos.mapIndexedNotNull { index, item ->
                     dialog.setMessage("가져오는 중… ${index + 1} / ${photos.size}")
-                    download(item, token, pick.folder, index)
+                    try {
+                        retryConnection(2, 1_000) { download(item, token, pick.folder, index) }
+                    } catch (_: IOException) {
+                        ensureActive()
+                        null
+                    }
                 }
+                if (copied.isEmpty()) throw IOException("No photo could be copied")
                 val callback = deliver
+                delivered = callback != null
                 deliver = null
                 waiting = null
                 dialog.dismiss()
                 deleteSession(session, token)
-                if (photos.size < items.size) {
-                    notify("영상 ${items.size - photos.size}개는 건너뛰었습니다.")
+                val failed = photos.size - copied.size
+                if (failed == 0) {
+                    if (photos.size < items.size) notify("영상 ${items.size - photos.size}개는 건너뛰었습니다.")
+                    callback?.invoke(copied)
+                } else {
+                    // Said in a dialog first: the list or editor that opens next would cover a short notice.
+                    activity.themedAlert(dialogContext()).setTitle("Google 포토")
+                        .setMessage("사진 ${photos.size}장 중 ${copied.size}장을 가져왔습니다. " +
+                            "나머지 ${failed}장은 가져오지 못했습니다. 필요하면 그 사진만 다시 선택하세요.")
+                        .setPositiveButton("확인", null)
+                        .setOnDismissListener { callback?.invoke(copied) }
+                        .show()
                 }
-                callback?.invoke(copied)
                 return@runRequest
+            } } finally {
+                if (!delivered) withContext(NonCancellable + Dispatchers.IO) { pick.folder.deleteRecursively() }
             }
         }
     }
@@ -212,13 +261,19 @@ internal class GooglePhotosPicker(
             val url = GooglePhotosUrls.photo(item.baseUrl) ?: throw IOException("Unsupported Google Photos media URL")
             val name = GooglePhotosUrls.safeFileName(item.name, item.mimeType, index)
             val target = File(folder, name)
+            val partial = File(folder, "$name.part")
             val call = Request.Builder().url(url).header("Authorization", "Bearer $token").build()
-            client.newCall(call).execute().use { response ->
-                val body = response.body
-                if (!response.isSuccessful || body == null) throw IOException("Google Photos media unavailable")
-                val source = body.source()
-                if (source.request(MAX_PHOTO_BYTES + 1)) throw IOException("Google Photos image is too large")
-                target.sink().use { sink -> source.readAll(sink) }
+            try {
+                client.newCall(call).execute().use { response ->
+                    if (!response.isSuccessful) throw PickerHttpError(response.code)
+                    val source = response.body?.source() ?: throw IOException("Google Photos media unavailable")
+                    // 413: too large for this app, so trying again does not help.
+                    if (source.request(MAX_PHOTO_BYTES + 1)) throw PickerHttpError(413)
+                    partial.sink().use { sink -> source.readAll(sink) }
+                }
+                if (!partial.renameTo(target)) throw IOException("Cannot keep the copied photo")
+            } finally {
+                partial.delete()
             }
             PickedPhoto(target, name)
         }
@@ -245,6 +300,7 @@ internal class GooglePhotosPicker(
                     else -> "Google 포토에 연결할 수 없습니다. 잠시 후 다시 시도하세요."
                 })
             } catch (_: IOException) {
+                ensureActive()
                 failRequest("Google 포토에서 파일을 가져오지 못했습니다. 연결 상태를 확인하세요.")
             } catch (_: JSONException) {
                 failRequest("Google 포토가 반환한 선택 정보를 읽을 수 없습니다.")
@@ -286,10 +342,9 @@ internal class GooglePhotosPicker(
         job?.cancel()
     }
 
-    private class PickerHttpError(val status: Int) : IOException()
-
     companion object {
         const val MAX_ITEMS = 50
+        private const val POLL_ATTEMPTS = 10
         private const val MAX_PHOTO_BYTES = 32L * 1024 * 1024
     }
 }

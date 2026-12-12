@@ -53,7 +53,10 @@ internal data class ZoomState(val zoom: Float = 1f, val cx: Float = 0.5f, val cy
  * Positions are plain `[x, y, z]` arrays in one space so the logic stays testable.
  */
 internal class ZoomGesture(private val now: () -> Long = System::currentTimeMillis) {
-    private class Touch(var origin: FloatArray, var direction: FloatArray, val downAt: Long, var moved: Float = 0f)
+    private class Touch(var origin: FloatArray, var direction: FloatArray, val downAt: Long, var moved: Float = 0f) {
+        /** Took part in a two-hand zoom, so letting go is not a tap. */
+        var pinched = false
+    }
 
     private val touches = mutableMapOf<Int, Touch>()
     private var pinchStart: ZoomState? = null
@@ -97,12 +100,13 @@ internal class ZoomGesture(private val now: () -> Long = System::currentTimeMill
             val touch = touches.remove(pointer)
             pinchStart = null
             if (touches.size == 2) startPinch(state)
-            if (action == Action.UP && touch != null && touches.isEmpty()) tapped(touch, state) else null
+            if (action == Action.UP && touch != null && !touch.pinched && touches.isEmpty()) tapped(touch, state) else null
         }
     }
 
     private fun startPinch(state: ZoomState) {
         pinchStart = state
+        touches.values.forEach { it.pinched = true }
         pinchDistance = distanceBetweenTouches()
         lastTap = 0L
     }

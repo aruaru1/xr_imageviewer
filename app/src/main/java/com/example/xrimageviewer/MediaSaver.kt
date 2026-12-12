@@ -35,15 +35,44 @@ internal fun Context.savePhotoCopy(file: File): Uri {
         put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/$SAVED_PHOTOS_FOLDER")
         put(MediaStore.Images.Media.IS_PENDING, 1)
     }
-    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        ?: throw IOException("MediaStore insert failed")
+    val uri = try {
+        resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+    } catch (failure: IllegalArgumentException) {
+        throw IOException("MediaStore rejected the file", failure)
+    } catch (failure: IllegalStateException) {
+        throw IOException("MediaStore unavailable", failure)
+    } ?: throw IOException("MediaStore insert failed")
+    publishPending(
+        write = {
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: throw IOException("Output unavailable")
+        },
+        publish = { resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) },
+        discard = { resolver.delete(uri, null, null) },
+    )
+    return uri
+}
+
+/**
+ * Writes a pending MediaStore row and makes it visible. Only exactly one published row counts as saved; after
+ * any failure the row is discarded and the first error is the one reported.
+ */
+@Throws(IOException::class)
+internal fun publishPending(write: () -> Unit, publish: () -> Int, discard: () -> Unit) {
+    var saved = false
     try {
-        resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-            ?: throw IOException("Output unavailable")
-        resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        return uri
-    } catch (failure: IOException) {
-        resolver.delete(uri, null, null)
-        throw failure
+        write()
+        if (publish() != 1) throw IOException("MediaStore did not publish the file")
+        saved = true
+    } catch (failure: IllegalArgumentException) {
+        throw IOException("MediaStore rejected the file", failure)
+    } catch (failure: IllegalStateException) {
+        throw IOException("MediaStore unavailable", failure)
+    } finally {
+        if (!saved) try {
+            discard()
+        } catch (_: RuntimeException) {
+            // The system removes abandoned pending rows later; keep the original error.
+        }
     }
 }

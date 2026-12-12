@@ -97,4 +97,12 @@ class ViewerModesTest {
         assertEquals(1, PairSliders.roll.press(0, 1))
         assertEquals(1001, PairSliders.scale.press(1000, 1))
     }
+
+    @Test
+    fun pairPreviewIsFlatSbsEvenAfterAPanorama() {
+        assertEquals(MediaPresentation(StereoLayout.SBS_FULL, Projection.FLAT),
+            shownPresentation(true, StereoLayout.MONO, Projection.VR360))
+        assertEquals(MediaPresentation(StereoLayout.TB_FULL, Projection.VR180),
+            shownPresentation(false, StereoLayout.TB_FULL, Projection.VR180))
+    }
 }

@@ -75,4 +75,25 @@ class ZoomPanTest {
         time = 330
         assertEquals(ZoomState(), gesture.onEvent(zoomed, 1, Action.UP, floatArrayOf(0f, 0f, 0f), forward, 1.5f, 0.9f, 0.5f))
     }
+
+    @Test
+    fun quickPinchesAreNotTaps() {
+        var time = 0L
+        val gesture = ZoomGesture { time }
+        val state = ZoomState(2f)
+        fun send(pointer: Int, action: Action, x: Float) =
+            gesture.onEvent(state, pointer, action, floatArrayOf(x, 0f, 0f), forward, 1.5f, 0.9f, 0.5f)
+        repeat(2) {
+            send(1, Action.DOWN, -0.1f)
+            send(2, Action.DOWN, 0.1f)
+            time += 50
+            assertNull(send(1, Action.UP, -0.1f))
+            assertNull(send(2, Action.UP, 0.1f))
+            time += 50
+        }
+        // One real tap right after a pinch is still only the first of a double press.
+        send(1, Action.DOWN, 0f)
+        time += 50
+        assertNull(send(1, Action.UP, 0f))
+    }
 }
